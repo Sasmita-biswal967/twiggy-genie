@@ -176,7 +176,26 @@ try:
     from mcp.server.fastmcp import FastMCP, Context
     from mcp.server.transport_security import TransportSecuritySettings
 
-    mcp = FastMCP("Twiggy Genie", stateless_http=True, json_response=True)
+    # In MCP Python SDK 1.x, transport security is configured on FastMCP
+    # itself; streamable_http_app() takes no transport_security argument.
+    mcp_security = TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[
+            "twiggy-genie-api-bw1z.onrender.com",
+            "twiggy-genie-api-bw1z.onrender.com:*",
+        ],
+        allowed_origins=[
+            origin.strip()
+            for origin in os.getenv("MCP_ALLOWED_ORIGINS", "").split(",")
+            if origin.strip()
+        ],
+    )
+    mcp = FastMCP(
+        "Twiggy Genie",
+        stateless_http=True,
+        json_response=True,
+        transport_security=mcp_security,
+    )
 
     def mcp_token(ctx: Context) -> str:
         request = ctx.request_context.request
@@ -236,22 +255,7 @@ try:
 
     # Keep the MCP app's own /mcp route at the public /mcp path by mounting
     # it at "/" AFTER all REST routes. The parent lifespan starts its session manager.
-    # Explicitly allow the public Render hostname while keeping DNS-rebinding
-    # protection enabled. Add the Vercel origin to MCP_ALLOWED_ORIGINS when
-    # the frontend is deployed and needs browser-based MCP access.
-    mcp_security = TransportSecuritySettings(
-        enable_dns_rebinding_protection=True,
-        allowed_hosts=[
-            "twiggy-genie-api-bw1z.onrender.com",
-            "twiggy-genie-api-bw1z.onrender.com:*",
-        ],
-        allowed_origins=[
-            origin.strip()
-            for origin in os.getenv("MCP_ALLOWED_ORIGINS", "").split(",")
-            if origin.strip()
-        ],
-    )
-    mcp_app = mcp.streamable_http_app(transport_security=mcp_security)
+    mcp_app = mcp.streamable_http_app()
     MCP_AVAILABLE = True
 except Exception as exc:
     MCP_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
