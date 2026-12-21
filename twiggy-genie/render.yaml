@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: twiggy-genie-api
+    runtime: docker
+    rootDir: backend
+    healthCheckPath: /health
+    envVars:
+      - key: CORS_ORIGINS
+        sync: false

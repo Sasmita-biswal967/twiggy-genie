@@ -1,0 +1,119 @@
+from __future__ import annotations
+import os
+from typing import Optional
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+from . import commerce as c
+
+app=FastAPI(title="Twiggy Genie Commerce + MCP",version="1.0.0")
+app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:3000").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
+
+def auth(authorization: str|None):
+    if not authorization or not authorization.lower().startswith("bearer "): raise HTTPException(401,"Bearer token required")
+    token=authorization.split(" ",1)[1]
+    try: c.profile_for(token)
+    except c.CommerceError as e: raise HTTPException(401,str(e))
+    return token
+
+class Profile(BaseModel):
+    diet:str="veg"; allergens:list[str]=[]; city:str="Bengaluru"; budget:int=500; address:str=""; lat:float|None=None; lng:float|None=None
+class Add(BaseModel): dish_id:str; quantity:int=Field(default=1,ge=1,le=50)
+class Preview(BaseModel): pass
+class Place(BaseModel): confirmation_id:str; high_value_approval:bool=False
+class OrderReq(BaseModel): order_id:str
+
+@app.get("/health")
+def health(): return {"status":"ok","restaurants":len(c.RESTAURANTS),"dishes":len(c.DISHES)}
+@app.post("/api/eval/token")
+def eval_token(profile:Profile):
+    if profile.diet not in {"veg","jain","eggetarian","nonveg"}: raise HTTPException(422,"Unsupported diet")
+    return {"token":c.create_profile(profile.model_dump())}
+@app.post("/api/auth/signup")
+def signup(profile:Profile): return {"token":c.create_profile(profile.model_dump()),"profile":profile.model_dump()}
+@app.get("/api/profile")
+def get_profile(authorization:str|None=Header(default=None)):
+    return c.profile_for(auth(authorization))
+@app.get("/api/restaurants")
+def restaurants(cuisine:str|None=None,veg_only:bool=False,max_price:float|None=None,min_rating:float|None=None,max_eta:int|None=None,authorization:str|None=Header(default=None)):
+    try:return {"restaurants":c.search_restaurants(auth(authorization),cuisine,veg_only,max_price,min_rating,max_eta)}
+    except c.CommerceError as e:raise HTTPException(400,str(e))
+@app.get("/api/restaurants/{restaurant_id}/menu")
+def menu(restaurant_id:str,authorization:str|None=Header(default=None)):
+    try:return c.get_menu(auth(authorization),restaurant_id)
+    except c.CommerceError as e:raise HTTPException(400,str(e))
+@app.post("/api/cart/items")
+def add(item:Add,authorization:str|None=Header(default=None)):
+    try:return c.add_to_cart(auth(authorization),item.dish_id,item.quantity)
+    except c.CommerceError as e:raise HTTPException(400,str(e))
+@app.get("/api/cart")
+def cart(authorization:str|None=Header(default=None)):
+    try:return c.view_cart(auth(authorization))
+    except c.CommerceError as e:raise HTTPException(400,str(e))
+@app.post("/api/orders/preview")
+def preview(authorization:str|None=Header(default=None)):
+    try:return c.preview_order(auth(authorization))
+    except c.CommerceError as e:raise HTTPException(400,str(e))
+@app.post("/api/orders/place")
+def place(body:Place,authorization:str|None=Header(default=None)):
+    try:return c.place_order(auth(authorization),body.confirmation_id,body.high_value_approval)
+    except c.CommerceError as e:raise HTTPException(400,str(e))
+@app.get("/api/orders/{order_id}")
+def track(order_id:str,authorization:str|None=Header(default=None)):
+    try:return c.track_order(auth(authorization),order_id)
+    except c.CommerceError as e:raise HTTPException(400,str(e))
+@app.post("/api/orders/cancel")
+def cancel(body:OrderReq,authorization:str|None=Header(default=None)):
+    try:return c.cancel_order(auth(authorization),body.order_id)
+    except c.CommerceError as e:raise HTTPException(400,str(e))
+
+# Streamable HTTP MCP endpoint. The same domain functions power REST and MCP.
+try:
+    from mcp.server.fastmcp import FastMCP, Context
+    mcp=FastMCP("Twiggy Genie",stateless_http=True,json_response=True)
+    def mcp_token(ctx:Context)->str:
+        req=ctx.request_context.request
+        value=req.headers.get("authorization","")
+        if not value.lower().startswith("bearer "): raise ValueError("Bearer token required")
+        token=value.split(" ",1)[1]; c.profile_for(token); return token
+    @mcp.tool()
+    def search_restaurants(ctx:Context,cuisine:Optional[str]=None,veg_only:bool=False,max_price:Optional[float]=None,min_rating:Optional[float]=None,max_eta:Optional[int]=None)->list[dict]:
+        """Search restaurants in the authenticated user's city and apply dietary filters."""
+        return c.search_restaurants(mcp_token(ctx),cuisine,veg_only,max_price,min_rating,max_eta)
+    @mcp.tool()
+    def get_menu(ctx:Context,restaurant_id:str)->dict:
+        """Get a restaurant menu filtered against the authenticated user's diet and allergens."""
+        return c.get_menu(mcp_token(ctx),restaurant_id)
+    @mcp.tool()
+    def add_to_cart(ctx:Context,dish_id:str,quantity:int=1)->dict:
+        """Add a safe dish to the authenticated user's cart."""
+        return c.add_to_cart(mcp_token(ctx),dish_id,quantity)
+    @mcp.tool()
+    def view_cart(ctx:Context)->dict:
+        """View the authenticated user's cart and total."""
+        return c.view_cart(mcp_token(ctx))
+    @mcp.tool()
+    def preview_order(ctx:Context)->dict:
+        """Create a short-lived confirmation id. Always show the preview and wait for explicit user approval."""
+        return c.preview_order(mcp_token(ctx))
+    @mcp.tool()
+    def place_order(ctx:Context,confirmation_id:str,high_value_approval:bool=False)->dict:
+        """Place an order only with the valid, unexpired, user-bound confirmation id from preview_order."""
+        return c.place_order(mcp_token(ctx),confirmation_id,high_value_approval)
+    @mcp.tool()
+    def track_order(ctx:Context,order_id:str)->dict:
+        """Track an order belonging to the authenticated user."""
+        return c.track_order(mcp_token(ctx),order_id)
+    @mcp.tool()
+    def cancel_order(ctx:Context,order_id:str)->dict:
+        """Cancel an eligible order belonging to the authenticated user."""
+        return c.cancel_order(mcp_token(ctx),order_id)
+    app.mount("/mcp",mcp.streamable_http_app())
+except Exception as exc:
+    # API remains usable if MCP SDK isn't installed; deployment health reports this.
+    MCP_IMPORT_ERROR=str(exc)
+
+@app.get("/api/capabilities")
+def capabilities(): return {"mcp_available":"mcp" in globals(),"mcp_path":"/mcp"}
+from .agent import router as agent_router
+app.include_router(agent_router)
