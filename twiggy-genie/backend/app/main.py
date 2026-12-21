@@ -15,7 +15,9 @@ from . import commerce as c
 async def app_lifespan(application: FastAPI):
     # A mounted ASGI sub-application does not run its own lifespan.
     # Start the MCP session manager from the parent FastAPI application.
-    if "mcp" in globals():
+    # Only start the manager if the Streamable HTTP app was built
+    # successfully. FastMCP may exist even when app construction failed.
+    if mcp_app is not None:
         async with mcp.session_manager.run():
             yield
     else:
