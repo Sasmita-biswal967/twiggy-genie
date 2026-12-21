@@ -172,6 +172,7 @@ mcp_app = None
 
 try:
     from mcp.server.fastmcp import FastMCP, Context
+    from mcp.server.transport_security import TransportSecuritySettings
 
     mcp = FastMCP("Twiggy Genie", stateless_http=True, json_response=True)
 
@@ -233,7 +234,22 @@ try:
 
     # Keep the MCP app's own /mcp route at the public /mcp path by mounting
     # it at "/" AFTER all REST routes. The parent lifespan starts its session manager.
-    mcp_app = mcp.streamable_http_app()
+    # Explicitly allow the public Render hostname while keeping DNS-rebinding
+    # protection enabled. Add the Vercel origin to MCP_ALLOWED_ORIGINS when
+    # the frontend is deployed and needs browser-based MCP access.
+    mcp_security = TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[
+            "twiggy-genie-api-bw1z.onrender.com",
+            "twiggy-genie-api-bw1z.onrender.com:*",
+        ],
+        allowed_origins=[
+            origin.strip()
+            for origin in os.getenv("MCP_ALLOWED_ORIGINS", "").split(",")
+            if origin.strip()
+        ],
+    )
+    mcp_app = mcp.streamable_http_app(transport_security=mcp_security)
     MCP_AVAILABLE = True
 except Exception as exc:
     MCP_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
