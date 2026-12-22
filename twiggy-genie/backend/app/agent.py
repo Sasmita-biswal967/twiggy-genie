@@ -115,16 +115,66 @@ def chat(body: Chat, authorization: str | None = Header(default=None)):
         history_parts.append(f"USER: {body.message[:4000]}")
         prompt = "\n".join(history_parts)
 
+        # Disable SDK-side automatic execution so we can explicitly execute each
+        # requested tool and return its result to Gemini. This makes chained calls
+        # (restaurant search -> menu lookup) deterministic and debuggable.
+        tools = [search_restaurants, get_menu, add_to_cart, view_cart, preview_order]
+        config = types.GenerateContentConfig(
+            system_instruction=system_instruction,
+            tools=tools,
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            temperature=0.2,
+        )
+        contents: list[Any] = [prompt]
         response = client.models.generate_content(
             model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                tools=[search_restaurants, get_menu, add_to_cart, view_cart, preview_order],
-                temperature=0.2,
-            ),
+            contents=contents,
+            config=config,
         )
-        reply = response.text or "I couldn't complete that request. Could you clarify?"
+
+        # Execute at most five tool rounds to prevent accidental call loops.
+        tool_functions = {
+            "search_restaurants": search_restaurants,
+            "get_menu": get_menu,
+            "add_to_cart": add_to_cart,
+            "view_cart": view_cart,
+            "preview_order": preview_order,
+        }
+        for _ in range(5):
+            calls = response.function_calls or []
+            if not calls:
+                break
+
+            # Keep Gemini's function-call turn in the conversation history.
+            model_content = response.candidates[0].content
+            contents.append(model_content)
+            function_parts = []
+            for call in calls:
+                function = tool_functions.get(call.name)
+                if function is None:
+                    result = {"error": f"Unsupported tool: {call.name}"}
+                else:
+                    try:
+                        result = function(**dict(call.args or {}))
+                    except Exception as tool_exc:
+                        result = {"error": str(tool_exc)[:500]}
+                function_parts.append(
+                    types.Part.from_function_response(
+                        name=call.name,
+                        response={"result": result},
+                    )
+                )
+
+            contents.append(types.Content(role="tool", parts=function_parts))
+            response = client.models.generate_content(
+                model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+                contents=contents,
+                config=config,
+            )
+
+        reply = response.text or "I couldn't complete that request. Please try asking in a different way."
+        if response.function_calls:
+            reply = "I couldn't finish retrieving the requested information. Please try again."
         return {"reply": reply, "tool_trace": trace, "agent_mode": "gemini"}
     except c.CommerceError as exc:
         return {"reply": str(exc), "tool_trace": trace if "trace" in locals() else [], "agent_mode": "gemini"}
