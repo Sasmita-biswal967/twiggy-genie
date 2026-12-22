@@ -116,7 +116,7 @@ def chat(body: Chat, authorization: str | None = Header(default=None)):
         prompt = "\n".join(history_parts)
 
         response = client.models.generate_content(
-            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=system_instruction,
