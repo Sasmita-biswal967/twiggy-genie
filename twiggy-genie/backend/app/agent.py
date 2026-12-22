@@ -165,7 +165,7 @@ def chat(body: Chat, authorization: str | None = Header(default=None)):
                     )
                 )
 
-            contents.append(types.Content(role="tool", parts=function_parts))
+            contents.append(types.Content(role="user", parts=function_parts))
             response = client.models.generate_content(
                 model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
                 contents=contents,
