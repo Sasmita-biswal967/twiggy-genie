@@ -129,9 +129,13 @@ def chat(body: Chat, authorization: str | None = Header(default=None)):
     except c.CommerceError as exc:
         return {"reply": str(exc), "tool_trace": trace if "trace" in locals() else [], "agent_mode": "gemini"}
     except Exception as exc:
+        # Expose the provider's diagnostic text for debugging, but never return
+        # environment variables or request headers (which may contain secrets).
+        detail = str(exc).replace(api_key, "[REDACTED]") if api_key else str(exc)
         return {
-            "reply": "Gemini could not complete this request. Check the API key, model availability and quota in Google AI Studio, then try again.",
+            "reply": "Gemini request failed. Check the diagnostic field for the provider error.",
             "tool_trace": trace if "trace" in locals() else [],
             "agent_mode": "gemini",
             "error_type": type(exc).__name__,
+            "diagnostic": detail[:1200],
         }
