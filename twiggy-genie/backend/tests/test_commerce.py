@@ -79,6 +79,24 @@ class CommerceTests(unittest.TestCase):
 
         self.assertIn(preview["confirmation_id"], c.CONFIRMATIONS)
 
+    def test_search_rejects_negative_max_price(self):
+        with self.assertRaisesRegex(c.CommerceError, "max_price"):
+            c.search_restaurants(self.t, max_price=-10)
+
+    def test_search_rejects_rating_above_five(self):
+        with self.assertRaisesRegex(c.CommerceError, "min_rating"):
+            c.search_restaurants(self.t, min_rating=6)
+
+    def test_search_rejects_negative_max_eta(self):
+        with self.assertRaisesRegex(c.CommerceError, "max_eta"):
+            c.search_restaurants(self.t, max_eta=-5)
+
+    def test_search_accepts_valid_filter_boundaries(self):
+        # Valid boundary values should be accepted (the result may be empty).
+        self.assertIsInstance(c.search_restaurants(self.t, max_price=0), list)
+        self.assertIsInstance(c.search_restaurants(self.t, min_rating=5), list)
+        self.assertIsInstance(c.search_restaurants(self.t, max_eta=0), list)
+
     def test_user_isolation(self):
         other = c.create_profile({
             "diet": "veg",
