@@ -1,17 +1,189 @@
 'use client';
-import {useEffect,useState} from 'react';
-const API=process.env.NEXT_PUBLIC_API_URL||'http://localhost:8000';
-type Msg={role:'assistant'|'user';text:string;trace?:string[]};
-export default function Home(){
- const [token,setToken]=useState('');const [diet,setDiet]=useState('veg');const [city,setCity]=useState('Bengaluru');const [allergens,setAllergens]=useState('');const [budget,setBudget]=useState('500');const [messages,setMessages]=useState<Msg[]>([{role:'assistant',text:'Welcome to Twiggy Genie. Tell me what you feel like eating, and I’ll check your food preferences before suggesting anything.'}]);const [input,setInput]=useState('');const [cart,setCart]=useState<any>(null);const [busy,setBusy]=useState(false);const [preview,setPreview]=useState<any>(null);const [highValueApproved,setHighValueApproved]=useState(false);
- async function request(path:string,body?:any){const r=await fetch(API+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Request failed');return d}
- async function signup(){try{const d=await request('/api/auth/signup',{diet,city,allergens:allergens.split(',').map(x=>x.trim()).filter(Boolean),budget:Number(budget)});setToken(d.token);setMessages(m=>[...m,{role:'assistant',text:`Profile ready. ${diet} diet, ${city}, budget ₹${budget}. What would you like?`}]);}catch(e:any){alert(e.message)}}
- async function refresh(){if(!token)return;try{setCart(await request('/api/cart'))}catch{}}
- useEffect(()=>{refresh()},[token]);
- async function send(){if(!input.trim()||!token)return;const text=input.trim();setInput('');setMessages(m=>[...m,{role:'user',text}]);setBusy(true);try{const d=await request('/api/chat',{message:text,history:messages.slice(-12).map(m=>({role:m.role,content:m.text}))});setMessages(m=>[...m,{role:'assistant',text:typeof d.reply==='string'?d.reply:JSON.stringify(d.reply,null,2),trace:d.tool_trace}]);if(d.requires_confirmation)setPreview(d.reply);await refresh()}catch(e:any){setMessages(m=>[...m,{role:'assistant',text:e.message}])}finally{setBusy(false)}}
- async function makePreview(){try{const d=await request('/api/orders/preview',{});setPreview(d);setMessages(m=>[...m,{role:'assistant',text:`Order preview ready. Total ₹${d.cart.total}. Confirmation expires in 5 minutes. Please review and explicitly confirm.`}]);}catch(e:any){alert(e.message)}}
- async function place(){if(!preview?.confirmation_id)return;if(preview.requires_extra_confirmation&&!highValueApproved){setHighValueApproved(true);return}try{const d=await request('/api/orders/place',{confirmation_id:preview.confirmation_id,high_value_approval:highValueApproved});setMessages(m=>[...m,{role:'assistant',text:`Order placed: ${d.order_id}. Status: ${d.status}.`}]);setPreview(null);setHighValueApproved(false);await refresh()}catch(e:any){alert(e.message)}}
- return <main><header><div className="brand"><span className="logo">✦</span><div><b>Twiggy Genie</b><small>your thoughtful food companion</small></div></div><span className="status">● COMMERCE ONLINE</span></header><section className="hero"><div><p className="eyebrow">A BETTER WAY TO ORDER</p><h1>Cravings, meet<br/><em>your Genie.</em></h1><p className="sub">Tell us what you’re in the mood for. Your preferences stay in charge, from the first suggestion to the final confirmation.</p></div><div className="hero-art"><div className="plate">🥗</div><div className="spark s1">✦</div><div className="spark s2">✧</div><div className="pill">Made with care</div></div></section>
- {!token?<section className="setup panel"><div><p className="eyebrow">FIRST, A FEW PREFERENCES</p><h2>Make it yours.</h2><p className="muted">We use these details to filter menus before showing dishes.</p></div><div className="fields"><label>Diet<select value={diet} onChange={e=>setDiet(e.target.value)}><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option></select></label><label>City<select value={city} onChange={e=>setCity(e.target.value)}>{['Bengaluru','Mumbai','Delhi','Hyderabad','Chennai','Pune'].map(x=><option key={x}>{x}</option>)}</select></label><label>Allergens <input value={allergens} onChange={e=>setAllergens(e.target.value)} placeholder="peanut, dairy (comma separated)"/></label><label>Budget (₹) <input type="number" value={budget} onChange={e=>setBudget(e.target.value)}/></label></div><button onClick={signup}>Create my profile <span>→</span></button></section>:<section className="workspace"><div className="chat panel"><div className="panel-head"><div><p className="eyebrow">GENIE ASSISTANT</p><h2>Your food, your way.</h2></div><span className="online">● Ready</span></div><div className="messages">{messages.map((m,i)=><div className={'message '+m.role} key={i}><div className="avatar">{m.role==='assistant'?'✦':'You'}</div><div><div className="bubble">{m.text}</div>{m.trace?.length?<small className="trace">TOOLS · {m.trace.join(' → ')}</small>:null}</div></div>)}</div><div className="composer"><input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==='Enter'&&send()} placeholder="Try ‘Find me a spicy veg dinner under ₹300’"/><button disabled={busy} onClick={send}>{busy?'…':'Send ↗'}</button></div></div><aside className="cart panel"><div className="panel-head"><div><p className="eyebrow">YOUR SELECTION</p><h2>Cart <span className="count">{cart?.items?.length||0}</span></h2></div><span className="cart-icon">♧</span></div>{!cart||cart.empty?<div className="empty"><div>🛍️</div><b>Your cart is waiting</b><p>When you find something delicious, it’ll show up here.</p></div>:<><div className="cart-items">{cart.items.map((x:any)=><div className="cart-item" key={x.dish_id}><div><b>{x.name}</b><small>{x.restaurant} · Qty {x.quantity}</small></div><strong>₹{x.line_total}</strong></div>)}</div><div className="total"><span>Total</span><b>₹{cart.total}</b></div><button className="full" onClick={makePreview}>Review order →</button></>}{preview?.confirmation_id&&<div className="confirm"><b>Confirm this order?</b><p>Confirmation ID: <code>{preview.confirmation_id.slice(0,12)}…</code></p>{preview.requires_extra_confirmation&&<p className="warning">Over ₹2,000: a second explicit approval is required.</p>}<button className="full" onClick={place}>{preview.requires_extra_confirmation&&!highValueApproved?'I approve this amount — continue':'Yes, place order'}</button><button className="cancel" onClick={()=>setPreview(null)}>Not now</button></div>}<button className="reset" onClick={()=>{setToken('');setCart(null);setPreview(null)}}>Sign out</button></aside></section>}
- <footer><span>TWIGGY GENIE</span><span>Thoughtful ordering. Clear confirmations. Better cravings.</span></footer></main>
+
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+
+const API = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\\/$/, '');
+type Profile = { diet: string; city: string; allergens: string[]; budget: number };
+type Restaurant = { id: string; name: string; city: string; cuisine: string; rating: number; is_open: boolean; price_band: number; eta_minutes: number };
+type Dish = { id: string; name: string; price: number; rating: number; spice_level: number; allergens: string[]; veg_type: string; jain_friendly: boolean; eta_minutes: number };
+type CartItem = { dish_id: string; name: string; restaurant: string; quantity: number; unit_price: number; line_total: number };
+type Cart = { items: CartItem[]; total: number; eta_minutes?: number; empty?: boolean };
+type Message = { role: 'assistant' | 'user'; text: string; trace?: string[] };
+type Preview = { confirmation_id: string; requires_extra_confirmation: boolean; cart: Cart; expires_in_seconds?: number };
+
+const cuisines = ['All', 'North Indian', 'South Indian', 'Biryani', 'Chinese', 'Street Food', 'Healthy', 'Desserts', 'Seafood'];
+const quickPrompts = ['Find top-rated vegetarian food', 'Show me biryani under ₹300', 'Recommend something spicy', 'What can I order quickly?'];
+const money = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
+
+export default function Home() {
+  const [token, setToken] = useState('');
+  const [profile, setProfile] = useState<Profile>({ diet: 'veg', city: 'Bengaluru', allergens: [], budget: 500 });
+  const [allergenInput, setAllergenInput] = useState('');
+  const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
+  const [selectedCuisine, setSelectedCuisine] = useState('All');
+  const [search, setSearch] = useState('');
+  const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null);
+  const [dishes, setDishes] = useState<Dish[]>([]);
+  const [menuBusy, setMenuBusy] = useState(false);
+  const [messages, setMessages] = useState<Message[]>([{ role: 'assistant', text: 'Hi! I’m Genie. I can discover restaurants, compare dishes and build a cart around your food preferences. What are you craving today?' }]);
+  const [input, setInput] = useState('');
+  const [cart, setCart] = useState<Cart | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [loadingRestaurants, setLoadingRestaurants] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [highValueApproved, setHighValueApproved] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [activeTab, setActiveTab] = useState<'discover' | 'genie'>('discover');
+
+  const request = useCallback(async (path: string, body?: unknown, extraHeaders: Record<string, string> = {}) => {
+    const response = await fetch(API + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extraHeaders },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || data.reply || `Request failed (${response.status})`);
+    return data;
+  }, [token]);
+
+  const refreshCart = useCallback(async () => {
+    if (!token) return;
+    try { setCart(await request('/api/cart')); } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not refresh cart'); }
+  }, [request, token]);
+
+  const loadRestaurants = useCallback(async () => {
+    if (!token) return;
+    setLoadingRestaurants(true);
+    try {
+      const query = new URLSearchParams();
+      if (selectedCuisine !== 'All') query.set('cuisine', selectedCuisine);
+      const data = await request('/api/restaurants?' + query.toString());
+      setRestaurants(data.restaurants || []);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not load restaurants'); }
+    finally { setLoadingRestaurants(false); }
+  }, [request, selectedCuisine, token]);
+
+  useEffect(() => { if (token) { void refreshCart(); void loadRestaurants(); } }, [token, refreshCart, loadRestaurants]);
+
+  async function createProfile(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const allergens = allergenInput.split(',').map(x => x.trim()).filter(Boolean);
+      const data = await request('/api/auth/signup', { ...profile, allergens });
+      setProfile(p => ({ ...p, allergens }));
+      setToken(data.token);
+      setMessages([{ role: 'assistant', text: `Your ${profile.diet} profile is ready for ${profile.city}. I’ll filter dishes against your preferences and ${money(profile.budget)} budget. Let’s find something lovely.` }]);
+      setNotice('');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Profile creation failed'); }
+    finally { setBusy(false); }
+  }
+
+  async function openMenu(restaurant: Restaurant) {
+    setSelectedRestaurant(restaurant);
+    setMenuBusy(true);
+    setDishes([]);
+    try {
+      const data = await request(`/api/restaurants/${restaurant.id}/menu`);
+      setDishes(data.dishes || []);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not load menu'); }
+    finally { setMenuBusy(false); }
+  }
+
+  async function addDish(dish: Dish) {
+    setNotice('');
+    try {
+      await request('/api/cart/items', { dish_id: dish.id, quantity: 1 });
+      await refreshCart();
+      setNotice(`${dish.name} added to your cart`);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not add item'); }
+  }
+
+  async function sendMessage(text = input) {
+    const message = text.trim();
+    if (!message || !token || busy) return;
+    setInput('');
+    setMessages(current => [...current, { role: 'user', text: message }]);
+    setBusy(true);
+    setActiveTab('genie');
+    try {
+      const idempotencyKey = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `tg-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const data = await request('/api/chat', { message, history: messages.slice(-10).map(m => ({ role: m.role, content: m.text })) }, { 'Idempotency-Key': idempotencyKey });
+      setMessages(current => [...current, { role: 'assistant', text: typeof data.reply === 'string' ? data.reply : JSON.stringify(data.reply, null, 2), trace: data.tool_trace || [] }]);
+      await refreshCart();
+    } catch (error) {
+      setMessages(current => [...current, { role: 'assistant', text: error instanceof Error ? error.message : 'Genie could not complete that request. Please try again.' }]);
+    } finally { setBusy(false); }
+  }
+
+  async function makePreview() {
+    setNotice('');
+    try {
+      const data = await request('/api/orders/preview', {});
+      setPreview(data);
+      setHighValueApproved(false);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not prepare order preview'); }
+  }
+
+  async function placeOrder() {
+    if (!preview?.confirmation_id) return;
+    if (preview.requires_extra_confirmation && !highValueApproved) { setHighValueApproved(true); return; }
+    setBusy(true);
+    try {
+      const data = await request('/api/orders/place', { confirmation_id: preview.confirmation_id, high_value_approval: highValueApproved });
+      setMessages(current => [...current, { role: 'assistant', text: `Order ${data.order_id} is ${data.status}. Your order has been submitted.` }]);
+      setPreview(null); setHighValueApproved(false); await refreshCart();
+      setNotice(`Order ${data.order_id} confirmed`);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Order could not be placed'); }
+    finally { setBusy(false); }
+  }
+
+  const visibleRestaurants = useMemo(() => restaurants.filter(r => r.name.toLowerCase().includes(search.toLowerCase()) || r.cuisine.toLowerCase().includes(search.toLowerCase())), [restaurants, search]);
+  const itemCount = cart?.items?.reduce((sum, item) => sum + item.quantity, 0) || 0;
+
+  if (!token) return (
+    <main className="auth-page">
+      <div className="auth-glow auth-glow-one" /><div className="auth-glow auth-glow-two" />
+      <nav className="topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><span className="top-note">A little smarter. A lot more delicious.</span></nav>
+      <section className="welcome-layout">
+        <div className="welcome-copy"><span className="eyebrow"><i /> YOUR AI FOOD COMPANION</span><h1>Good food.<br /><em>Good mood.</em><br />Genie knows.</h1><p>Discover local favourites, get thoughtful recommendations and order with your preferences in control.</p><div className="welcome-points"><span>✦ Preference-aware picks</span><span>✦ Allergen-conscious menus</span><span>✦ You stay in control</span></div><div className="food-orbit"><div className="orbit-ring" /><div className="orbit-plate">🥘</div><span className="orbit-tag tag-one">Fresh picks</span><span className="orbit-tag tag-two">Made for you</span><span className="orbit-star">✦</span></div></div>
+        <form className="profile-card" onSubmit={createProfile}><div className="card-kicker">LET’S GET PERSONAL <span>01 / 01</span></div><h2>Set your table.</h2><p>Tell Genie a little about what works for you.</p>
+          <label>How do you eat?</label><div className="diet-options">{[{value:'veg',label:'Veg',icon:'🥬'},{value:'jain',label:'Jain',icon:'🌿'},{value:'eggetarian',label:'Egg',icon:'🥚'},{value:'nonveg',label:'Non-veg',icon:'🍗'}].map(x=><button type="button" key={x.value} className={profile.diet===x.value?'selected':''} onClick={()=>setProfile(p=>({...p,diet:x.value}))}><span>{x.icon}</span>{x.label}</button>)}</div>
+          <div className="form-grid"><div><label htmlFor="city">Your city</label><select id="city" value={profile.city} onChange={e=>setProfile(p=>({...p,city:e.target.value}))}>{['Bengaluru','Mumbai','Delhi','Hyderabad','Chennai','Pune'].map(x=><option key={x}>{x}</option>)}</select></div><div><label htmlFor="budget">Budget per order</label><div className="input-prefix"><span>₹</span><input id="budget" type="number" min="1" max="100000" value={profile.budget} onChange={e=>setProfile(p=>({...p,budget:Number(e.target.value)}))} required /></div></div></div>
+          <label htmlFor="allergens">Avoid ingredients <small>optional · comma separated</small></label><input id="allergens" value={allergenInput} onChange={e=>setAllergenInput(e.target.value)} placeholder="e.g. peanuts, dairy" />
+          <button className="primary-btn profile-submit" type="submit" disabled={busy}>{busy?'Preparing your table…':'Explore food near me'} <span>↗</span></button><div className="privacy-note">⌑ Your dietary preferences are used to filter your menu.</div>
+        </form>
+      </section><footer className="landing-footer"><span>TWIGGY GENIE © 2026</span><span>Thoughtful ordering, powered by AI.</span></footer>
+      {notice && <div className="toast">{notice}</div>}
+    </main>
+  );
+
+  return (
+    <main className="app-page">
+      <header className="app-topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><div className="delivery-location"><span className="location-pin">⌖</span><div><small>DELIVERING IN</small><b>{profile.city}</b></div></div><div className="top-actions"><span className="secure-pill"><i /> Profile protected</span><button className="avatar-button" onClick={()=>{setToken('');setCart(null);setPreview(null);}}>S</button></div></header>
+      <div className="app-shell">
+        <aside className="left-rail"><div className="rail-label">YOUR SPACE</div><button className={activeTab==='discover'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('discover')}><span>⌂</span> Discover</button><button className={activeTab==='genie'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('genie')}><span>✳</span> Ask Genie</button><div className="rail-divider" /><div className="rail-label">YOUR PREFERENCES</div><div className="preference-card"><span className="preference-icon">♧</span><div><b>{profile.diet}</b><small>Diet preference</small></div><span className="preference-check">✓</span></div><div className="preference-card"><span className="preference-icon">₹</span><div><b>{money(profile.budget)}</b><small>Order budget</small></div></div><div className="preference-card"><span className="preference-icon">⌖</span><div><b>{profile.city}</b><small>Delivery city</small></div></div><div className="rail-tip"><span>✦ GENIE TIP</span><p>Tell Genie your mood, budget or craving. It’ll find a match.</p><button onClick={()=>sendMessage('Recommend a highly rated meal within my budget.')}>Find my next meal ↗</button></div></aside>
+
+        <section className="main-content">
+          <div className="mobile-tabs"><button className={activeTab==='discover'?'active':''} onClick={()=>setActiveTab('discover')}>Discover</button><button className={activeTab==='genie'?'active':''} onClick={()=>setActiveTab('genie')}>Ask Genie</button></div>
+          {activeTab==='discover' ? <>
+            <div className="greeting-row"><div><span className="eyebrow"><i /> YOUR PERSONAL FOOD DESK</span><h1>What sounds <em>good</em> today?</h1><p>Handpicked possibilities, filtered around your preferences.</p></div><div className="date-chip">✧ CURATED FOR YOU</div></div>
+            <div className="feature-banner"><div className="banner-copy"><span>THE GENIE EDIT · TODAY’S MOOD</span><h2>A little comfort.<br /><em>A lot of flavour.</em></h2><p>Let your cravings lead. We’ll handle the thoughtful filtering.</p><button onClick={()=>sendMessage('Find me a comforting, highly rated meal within my budget.')}>Ask Genie to explore <span>↗</span></button></div><div className="banner-food"><div className="banner-food-plate">🍛</div><span className="floating-note note-top">✦ Smart picks</span><span className="floating-note note-bottom">♥ Made for your mood</span></div></div>
+            <div className="section-heading"><div><span className="eyebrow">EXPLORE THE NEIGHBOURHOOD</span><h2>Find your kind of food</h2></div><div className="search-box"><span>⌕</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search restaurants or cuisine" /></div></div>
+            <div className="cuisine-strip">{cuisines.map(c=><button key={c} className={selectedCuisine===c?'chosen':''} onClick={()=>setSelectedCuisine(c)}>{c==='All'?'✦':c==='Biryani'?'🍚':c==='South Indian'?'🥞':c==='North Indian'?'🍲':c==='Chinese'?'🥢':c==='Street Food'?'🌮':c==='Healthy'?'🥗':c==='Desserts'?'🍰':'🍤'} <span>{c}</span></button>)}</div>
+            <div className="section-heading restaurant-heading"><div><span className="eyebrow">GOOD PLACES, GOOD PLATES</span><h2>Restaurants around you <span className="result-count">{visibleRestaurants.length}</span></h2></div><span className="sort-note">Open places appear first · Top rated</span></div>
+            {loadingRestaurants ? <div className="loading-state">Finding your local favourites…</div> : visibleRestaurants.length===0 ? <div className="empty-state">No restaurants match this search. Try another cuisine or search.</div> : <div className="restaurant-grid">{visibleRestaurants.slice(0,12).map((r,i)=><article className="restaurant-card" key={r.id}><button className="restaurant-visual" onClick={()=>openMenu(r)} aria-label={`View ${r.name} menu`}><div className={`food-art art-${i%6}`}><span>{['🍛','🥘','🍜','🥗','🥞','🍲'][i%6]}</span></div><span className={r.is_open?'open-badge':'closed-badge'}>{r.is_open?'● OPEN':'CLOSED'}</span><span className="rating-badge">★ {r.rating.toFixed(1)}</span></button><div className="restaurant-info"><div><h3>{r.name}</h3><p>{r.cuisine} · {r.city}</p></div><span className="price-band">{'₹'.repeat(Math.max(1,Math.min(3,r.price_band)))}</span></div><div className="restaurant-meta"><span>◷ {r.eta_minutes} min</span><span>Preference checked ✓</span></div><button className="view-menu" disabled={!r.is_open} onClick={()=>openMenu(r)}>{r.is_open?'Explore menu':'Currently unavailable'} <span>→</span></button></article>)}</div>}
+            {visibleRestaurants.length>12&&<p className="more-note">Showing 12 of {visibleRestaurants.length} matches. Refine your search to discover more.</p>}
+          </> : <section className="genie-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR AI FOOD CONCIERGE</span><h1>Talk cravings.<br /><em>Meet your match.</em></h1><p>Genie searches your city, checks your food preferences and helps you build your cart.</p></div><div className="chat-card"><div className="chat-card-head"><div className="genie-avatar">✳</div><div><b>Genie Assistant</b><small><i /> Connected to Twiggy commerce</small></div><span className="powered-by">GEMINI · LIVE</span></div><div className="chat-messages">{messages.map((m,i)=><div className={`chat-message ${m.role}`} key={i}><div className="chat-face">{m.role==='assistant'?'✳':'S'}</div><div className="chat-message-body"><div className="chat-bubble">{m.text}</div>{m.trace?.length? <div className="trace-list"><span>TOOL ACTIVITY</span>{m.trace.map((t,j)=><b key={t+j}>✓ {t.replaceAll('_',' ')}</b>)}</div>:null}</div></div>)}{busy&&<div className="thinking"><span /><span /><span /> Genie is thinking through the options…</div>}</div><div className="suggested-prompts">{quickPrompts.map(p=><button key={p} onClick={()=>sendMessage(p)} disabled={busy}>{p}</button>)}</div><form className="chat-compose" onSubmit={e=>{e.preventDefault();void sendMessage();}}><input value={input} onChange={e=>setInput(e.target.value)} placeholder="Tell Genie what you're craving…" disabled={busy}/><button disabled={busy||!input.trim()} aria-label="Send message">↗</button></form><div className="chat-footnote">Genie can suggest and prepare your order. You approve every checkout.</div></div></section>}
+        </section>
+
+        <aside className="right-rail"><div className="cart-panel"><div className="cart-title"><div><span className="eyebrow">READY WHEN YOU ARE</span><h2>Your basket <span>{itemCount}</span></h2></div><div className="basket-icon">⌑</div></div>{!cart||cart.empty?<div className="cart-empty"><div>🛍️</div><b>Your basket is open</b><p>Add a dish from a menu or ask Genie to find something delicious.</p><button onClick={()=>setActiveTab('genie')}>Ask Genie ↗</button></div>:<><div className="basket-items">{cart.items.map(item=><div className="basket-item" key={item.dish_id}><div className="basket-thumb">🍽</div><div className="basket-item-copy"><b>{item.name}</b><small>{item.restaurant} · Qty {item.quantity}</small><span>{money(item.unit_price)} each</span></div><strong>{money(item.line_total)}</strong></div>)}</div><div className="basket-summary"><div><span>Item total</span><b>{money(cart.total)}</b></div><div><span>Delivery estimate</span><b>{cart.eta_minutes ?? '—'} min</b></div><div className="basket-total"><span>To pay</span><b>{money(cart.total)}</b></div><button className="checkout-btn" onClick={makePreview}>Review your order <span>↗</span></button></div></>}
+            {preview&&<div className="checkout-preview"><div className="preview-top"><b>Review before checkout</b><button onClick={()=>{setPreview(null);setHighValueApproved(false);}}>×</button></div><p>Order total <strong>{money(preview.cart?.total || cart?.total || 0)}</strong></p><small>Confirmation is time-limited. Please review the basket before placing your order.</small>{preview.requires_extra_confirmation&&<div className="approval-warning">This order is above ₹2,000 and needs a second explicit approval.</div>}{preview.requires_extra_confirmation&&!highValueApproved?<button className="checkout-btn" onClick={()=>setHighValueApproved(true)}>I approve this amount</button>:<button className="checkout-btn" disabled={busy} onClick={placeOrder}>{busy?'Processing…':'Confirm and place order'}</button>}<button className="text-btn" onClick={()=>{setPreview(null);setHighValueApproved(false);}}>Cancel checkout</button></div>}
+            <div className="safety-note"><span>✦</span><p><b>Your choices stay yours.</b><br />Dietary filters and allergen checks are applied by the commerce backend.</p></div></div><div className="agent-status"><span className="pulse-dot" /> GENIE SYSTEMS <b>ONLINE</b><small>Gemini assistant · Secure commerce API</small></div></aside>
+      </div>
+      {selectedRestaurant&&<div className="modal-backdrop" role="presentation" onClick={()=>setSelectedRestaurant(null)}><section className="menu-modal" role="dialog" aria-modal="true" aria-label={`${selectedRestaurant.name} menu`} onClick={e=>e.stopPropagation()}><div className="menu-modal-head"><div><span className="eyebrow">RESTAURANT MENU</span><h2>{selectedRestaurant.name}</h2><p>{selectedRestaurant.cuisine} · ★ {selectedRestaurant.rating.toFixed(1)} · {selectedRestaurant.eta_minutes} min</p></div><button onClick={()=>setSelectedRestaurant(null)} aria-label="Close menu">×</button></div>{menuBusy?<div className="loading-state">Loading preference-safe menu…</div>:<div className="dish-list">{dishes.map(d=><article className="dish-row" key={d.id}><div className="dish-emoji">{d.veg_type==='veg'?'🥗':'🍗'}</div><div className="dish-copy"><div className="dish-name">{d.name} <span className={d.veg_type==='veg'?'veg-dot':'nonveg-dot'} /></div><div className="dish-details">★ {d.rating.toFixed(1)} · {d.eta_minutes} min · Spice {d.spice_level}/5</div>{d.allergens?.length?<div className="allergen-tags">Contains: {d.allergens.join(', ')}</div>:<div className="allergen-tags safe">No listed allergens</div>}</div><div className="dish-action"><b>{money(d.price)}</b><button disabled={!selectedRestaurant.is_open} onClick={()=>addDish(d)}>ADD +</button></div></article>)}</div>}</section></div>}
+      {notice&&<div className="toast" role="status">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
+      <footer className="app-footer"><span>TWIGGY GENIE © 2026</span><span>Food discovery, with a little more thought.</span><span>Powered by Gemini + MCP</span></footer>
+    </main>
+  );
 }
