@@ -55,6 +55,9 @@ def chat(body: Chat, authorization: str | None = Header(default=None)):
 
         client = genai.Client(api_key=api_key)
         trace: list[str] = []
+        # Cache tool results within one chat request. Gemini can repeat an identical
+        # function call while composing a response; never apply the same cart mutation twice.
+        tool_result_cache: dict[str, dict[str, Any]] = {}
 
         # These server-side functions are the only actions the model can invoke.
         def search_restaurants(
@@ -103,7 +106,8 @@ def chat(body: Chat, authorization: str | None = Header(default=None)):
             "Respect the user's budget and explain if no matching options exist. "
             "For checkout, call preview_order, display exact items, quantities and total, then wait for explicit confirmation. "
             "Never place an order: there is no placement tool in this chat agent. "
-            "For totals above INR 2000, explain that the checkout flow requires a separate second approval."
+            "For totals above INR 2000, explain that the checkout flow requires a separate second approval. "
+            "Format all prices as INR followed by the amount (for example, INR 184); do not use the rupee symbol."
         )
 
         history_parts = []
@@ -132,7 +136,7 @@ def chat(body: Chat, authorization: str | None = Header(default=None)):
             config=config,
         )
 
-        # Execute at most five tool rounds to prevent accidental call loops.
+        # Execute at most eight tool rounds to allow normal search -> menu -> cart chains.
         tool_functions = {
             "search_restaurants": search_restaurants,
             "get_menu": get_menu,
@@ -140,7 +144,7 @@ def chat(body: Chat, authorization: str | None = Header(default=None)):
             "view_cart": view_cart,
             "preview_order": preview_order,
         }
-        for _ in range(5):
+        for _ in range(8):
             calls = response.function_calls or []
             if not calls:
                 break
@@ -151,13 +155,23 @@ def chat(body: Chat, authorization: str | None = Header(default=None)):
             function_parts = []
             for call in calls:
                 function = tool_functions.get(call.name)
-                if function is None:
+                args = dict(call.args or {})
+                cache_key = json.dumps(
+                    {"name": call.name, "args": args},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    default=str,
+                )
+                if cache_key in tool_result_cache:
+                    result = tool_result_cache[cache_key]
+                elif function is None:
                     result = {"error": f"Unsupported tool: {call.name}"}
                 else:
                     try:
-                        result = function(**dict(call.args or {}))
+                        result = function(**args)
                     except Exception as tool_exc:
                         result = {"error": str(tool_exc)[:500]}
+                    tool_result_cache[cache_key] = result
                 function_parts.append(
                     types.Part.from_function_response(
                         name=call.name,
