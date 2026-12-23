@@ -1,6 +1,7 @@
 """Gemini-powered safe ordering agent; commerce functions enforce hard constraints."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -36,7 +37,7 @@ def _fallback(token: str, message: str, profile: dict[str, Any]) -> dict[str, An
 
 
 @router.post("/api/chat")
-def chat(body: Chat, authorization: str | None = Header(default=None)):
+def chat(body: Chat, authorization: str | None = Header(default=None),\n         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(401, "Bearer token required")
     token = authorization.split(" ", 1)[1]
@@ -45,9 +46,36 @@ def chat(body: Chat, authorization: str | None = Header(default=None)):
     except c.CommerceError as exc:
         raise HTTPException(401, str(exc))
 
+    request_hash = hashlib.sha256(
+        json.dumps(
+            {"message": body.message, "history": body.history},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    if idempotency_key is not None:
+        idempotency_key = idempotency_key.strip()
+        if not idempotency_key or len(idempotency_key) > 200:
+            raise HTTPException(400, "Idempotency-Key must contain 1 to 200 characters")
+        try:
+            previous = c.claim_chat_request(token, idempotency_key, request_hash)
+        except c.CommerceError as exc:
+            raise HTTPException(409, str(exc))
+        if previous["status"] == "complete":
+            return previous["response"]
+        raise HTTPException(
+            409,
+            "This Idempotency-Key is already processing or has an uncertain outcome. "
+            "Check the cart before submitting a new request with a new key.",
+        )
+
     api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     if not api_key:
-        return _fallback(token, body.message, profile)
+        result = _fallback(token, body.message, profile)
+        if idempotency_key is not None:
+            c.complete_chat_request(token, idempotency_key, request_hash, result)
+        return result
 
     try:
         from google import genai
@@ -189,17 +217,26 @@ def chat(body: Chat, authorization: str | None = Header(default=None)):
         reply = response.text or "I couldn't complete that request. Please try asking in a different way."
         if response.function_calls:
             reply = "I couldn't finish retrieving the requested information. Please try again."
-        return {"reply": reply, "tool_trace": trace, "agent_mode": "gemini"}
+        result = {"reply": reply, "tool_trace": trace, "agent_mode": "gemini"}
+        if idempotency_key is not None:
+            c.complete_chat_request(token, idempotency_key, request_hash, result)
+        return result
     except c.CommerceError as exc:
-        return {"reply": str(exc), "tool_trace": trace if "trace" in locals() else [], "agent_mode": "gemini"}
+        result = {"reply": str(exc), "tool_trace": trace if "trace" in locals() else [], "agent_mode": "gemini"}
+        if idempotency_key is not None:
+            c.complete_chat_request(token, idempotency_key, request_hash, result)
+        return result
     except Exception as exc:
         # Expose the provider's diagnostic text for debugging, but never return
         # environment variables or request headers (which may contain secrets).
         detail = str(exc).replace(api_key, "[REDACTED]") if api_key else str(exc)
-        return {
+        result = {
             "reply": "Gemini request failed. Check the diagnostic field for the provider error.",
             "tool_trace": trace if "trace" in locals() else [],
             "agent_mode": "gemini",
             "error_type": type(exc).__name__,
             "diagnostic": detail[:1200],
         }
+        if idempotency_key is not None:
+            c.complete_chat_request(token, idempotency_key, request_hash, result)
+        return result
