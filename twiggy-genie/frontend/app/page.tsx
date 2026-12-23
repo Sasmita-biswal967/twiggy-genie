@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 
-const API = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\\/$/, '');
+const API = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '');
 type Profile = { diet: string; city: string; allergens: string[]; budget: number };
 type Restaurant = { id: string; name: string; city: string; cuisine: string; rating: number; is_open: boolean; price_band: number; eta_minutes: number };
 type Dish = { id: string; name: string; price: number; rating: number; spice_level: number; allergens: string[]; veg_type: string; jain_friendly: boolean; eta_minutes: number };
