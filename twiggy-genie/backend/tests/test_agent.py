@@ -131,6 +131,7 @@ class AgentTests(unittest.TestCase):
             result = chat(
                 Chat(message=f"Add one {dish['name']} to my cart."),
                 authorization=f"Bearer {self.token}",
+                idempotency_key=None,
             )
 
         cart = c.view_cart(self.token)
