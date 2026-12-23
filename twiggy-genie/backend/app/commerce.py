@@ -20,6 +20,7 @@ TOKENS: dict[str, dict] = {}
 CARTS: dict[str, dict[str, int]] = {}
 ORDERS: dict[str, dict] = {}
 CONFIRMATIONS: dict[str, dict] = {}
+CHAT_REQUESTS: dict[str, dict] = {}
 _DB_READY = False
 
 
@@ -111,6 +112,57 @@ def _save_record(kind: str, key: str, value: dict) -> None:
                ON CONFLICT (kind, record_key)
                DO UPDATE SET payload=EXCLUDED.payload, updated_at=NOW()""",
             (kind, key, json.dumps(payload)),
+        )
+
+
+
+def claim_chat_request(token: str, idempotency_key: str, request_hash: str) -> dict:
+    """Atomically reserve a chat request, or return its prior result."""
+    record_key = hashlib.sha256(f"{token}:{idempotency_key}".encode()).hexdigest()
+    if not _db_url():
+        existing = CHAT_REQUESTS.get(record_key)
+        if existing:
+            if existing["request_hash"] != request_hash:
+                raise CommerceError("Idempotency-Key was already used with different request content")
+            return dict(existing)
+        record = {"request_hash": request_hash, "status": "in_progress", "response": None}
+        CHAT_REQUESTS[record_key] = record
+        return dict(record)
+
+    with _db_connect() as conn:
+        _ensure_db(conn)
+        payload = {"request_hash": request_hash, "status": "in_progress", "response": None}
+        inserted = conn.execute(
+            """INSERT INTO twiggy_state(kind, record_key, payload)
+               VALUES ('chat_request', %s, %s::jsonb)
+               ON CONFLICT (kind, record_key) DO NOTHING
+               RETURNING record_key""",
+            (record_key, json.dumps(payload)),
+        ).fetchone()
+        row = conn.execute(
+            "SELECT payload::text FROM twiggy_state WHERE kind='chat_request' AND record_key=%s",
+            (record_key,),
+        ).fetchone()
+    record = json.loads(row[0])
+    if record["request_hash"] != request_hash:
+        raise CommerceError("Idempotency-Key was already used with different request content")
+    return record
+
+
+def complete_chat_request(token: str, idempotency_key: str, request_hash: str,
+                          response: dict) -> None:
+    """Persist the response for safe replay of the same chat request."""
+    record_key = hashlib.sha256(f"{token}:{idempotency_key}".encode()).hexdigest()
+    record = {"request_hash": request_hash, "status": "complete", "response": response}
+    if not _db_url():
+        CHAT_REQUESTS[record_key] = record
+        return
+    with _db_connect() as conn:
+        _ensure_db(conn)
+        conn.execute(
+            """UPDATE twiggy_state SET payload=%s::jsonb, updated_at=NOW()
+               WHERE kind='chat_request' AND record_key=%s""",
+            (json.dumps(record), record_key),
         )
 
 
