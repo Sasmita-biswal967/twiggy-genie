@@ -37,7 +37,11 @@ def _fallback(token: str, message: str, profile: dict[str, Any]) -> dict[str, An
 
 
 @router.post("/api/chat")
-def chat(body: Chat, authorization: str | None = Header(default=None),\n         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+def chat(
+    body: Chat,
+    authorization: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(401, "Bearer token required")
     token = authorization.split(" ", 1)[1]
