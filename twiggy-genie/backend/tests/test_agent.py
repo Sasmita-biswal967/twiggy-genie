@@ -1,0 +1,126 @@
+import sys
+import types as pytypes
+import unittest
+from unittest.mock import patch
+
+from app import commerce as c
+from app.agent import Chat, chat
+
+
+class FakePart:
+    @staticmethod
+    def from_function_response(name, response):
+        return {"name": name, "response": response}
+
+
+class FakeContent:
+    def __init__(self, role, parts):
+        self.role = role
+        self.parts = parts
+
+
+class FakeAutomaticFunctionCallingConfig:
+    def __init__(self, disable):
+        self.disable = disable
+
+
+class FakeGenerateContentConfig:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+
+class AgentTests(unittest.TestCase):
+    def setUp(self):
+        self.db_patch = patch.object(c, "_db_url", return_value=None)
+        self.refresh_patch = patch.object(c, "_refresh_state")
+        self.db_patch.start()
+        self.refresh_patch.start()
+
+        c.TOKENS.clear()
+        c.CARTS.clear()
+        c.ORDERS.clear()
+        c.CONFIRMATIONS.clear()
+
+        self.token = c.create_profile({
+            "diet": "veg",
+            "allergens": [],
+            "city": "Mumbai",
+            "budget": 1000,
+        })
+
+    def tearDown(self):
+        self.refresh_patch.stop()
+        self.db_patch.stop()
+
+    def test_duplicate_add_tool_call_runs_once(self):
+        dish = next(
+            item for item in c.DISHES.values()
+            if item["veg_type"] == "veg"
+            and c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+            and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
+            and not (set(c.norm(a) for a in item.get("allergens", []))
+                     & set(c.profile_for(self.token)["allergens"]))
+        )
+
+        function_call = pytypes.SimpleNamespace(
+            name="add_to_cart",
+            args={"dish_id": dish["id"], "quantity": 1},
+        )
+        first_response = pytypes.SimpleNamespace(
+            function_calls=[function_call, function_call],
+            candidates=[pytypes.SimpleNamespace(
+                content=pytypes.SimpleNamespace(role="model", parts=[])
+            )],
+            text=None,
+        )
+        final_response = pytypes.SimpleNamespace(
+            function_calls=[],
+            candidates=[],
+            text="The item was added to your cart.",
+        )
+
+        responses = [first_response, final_response]
+
+        class FakeModels:
+            def generate_content(self, **kwargs):
+                return responses.pop(0)
+
+        class FakeClient:
+            def __init__(self, api_key):
+                self.models = FakeModels()
+
+        genai_module = pytypes.ModuleType("google.genai")
+        genai_module.Client = FakeClient
+
+        types_module = pytypes.ModuleType("google.genai.types")
+        types_module.Part = FakePart
+        types_module.Content = FakeContent
+        types_module.AutomaticFunctionCallingConfig = FakeAutomaticFunctionCallingConfig
+        types_module.GenerateContentConfig = FakeGenerateContentConfig
+        genai_module.types = types_module
+
+        google_module = pytypes.ModuleType("google")
+        google_module.genai = genai_module
+
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}), patch.dict(
+            sys.modules,
+            {
+                "google": google_module,
+                "google.genai": genai_module,
+                "google.genai.types": types_module,
+            },
+        ):
+            result = chat(
+                Chat(message=f"Add one {dish['name']} to my cart."),
+                authorization=f"Bearer {self.token}",
+            )
+
+        cart = c.view_cart(self.token)
+        self.assertEqual(cart["items"][0]["quantity"], 1)
+        self.assertEqual(result["tool_trace"].count("add_to_cart"), 1)
+        self.assertEqual(result["agent_mode"], "gemini")
+        self.assertEqual(result["reply"], "The item was added to your cart.")
+
+
+if __name__ == "__main__":
+    unittest.main()
