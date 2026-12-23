@@ -52,6 +52,24 @@ class AgentTests(unittest.TestCase):
         self.refresh_patch.stop()
         self.db_patch.stop()
 
+    def test_chat_idempotency_replays_completed_response(self):
+        first = c.claim_chat_request(self.token, "retry-key-1", "request-hash")
+        self.assertEqual(first["status"], "in_progress")
+
+        saved = {"reply": "Added once.", "tool_trace": ["add_to_cart"], "agent_mode": "gemini"}
+        c.complete_chat_request(self.token, "retry-key-1", "request-hash", saved)
+
+        replay = c.claim_chat_request(self.token, "retry-key-1", "request-hash")
+        self.assertEqual(replay["status"], "complete")
+        self.assertEqual(replay["response"], saved)
+
+    def test_chat_idempotency_rejects_key_reused_for_different_request(self):
+        c.claim_chat_request(self.token, "retry-key-2", "original-hash")
+        with self.assertRaisesRegex(
+            c.CommerceError, "Idempotency-Key was already used"
+        ):
+            c.claim_chat_request(self.token, "retry-key-2", "different-hash")
+
     def test_duplicate_add_tool_call_runs_once(self):
         dish = next(
             item for item in c.DISHES.values()
