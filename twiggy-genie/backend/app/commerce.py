@@ -171,9 +171,24 @@ def restaurant_eta(r: dict, p: dict, prep: int) -> int:
     return int(prep + math.ceil(km / 0.35))
 
 
+def _validate_search_filters(max_price: float | None, min_rating: float | None,
+                            max_eta: int | None) -> None:
+    """Reject impossible search filters instead of silently returning no matches."""
+    if max_price is not None:
+        if isinstance(max_price, bool) or not math.isfinite(max_price) or max_price < 0:
+            raise CommerceError("max_price must be a finite number greater than or equal to 0")
+    if min_rating is not None:
+        if isinstance(min_rating, bool) or not math.isfinite(min_rating) or not 0 <= min_rating <= 5:
+            raise CommerceError("min_rating must be between 0 and 5")
+    if max_eta is not None:
+        if isinstance(max_eta, bool) or max_eta < 0:
+            raise CommerceError("max_eta must be an integer greater than or equal to 0")
+
+
 def search_restaurants(token: str, cuisine: str | None = None, veg_only: bool = False,
                        max_price: float | None = None, min_rating: float | None = None,
                        max_eta: int | None = None) -> list[dict]:
+    _validate_search_filters(max_price, min_rating, max_eta)
     p = profile_for(token)
     out = []
     for r in RESTAURANTS.values():
