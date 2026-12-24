@@ -12,7 +12,6 @@ import secrets
 import smtplib
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
-from html import escape
 from typing import Any
 from urllib.parse import urlencode
 
@@ -39,15 +38,14 @@ def _connect():
             id TEXT PRIMARY KEY,
             full_name TEXT NOT NULL,
             email TEXT NOT NULL UNIQUE,
-            phone TEXT UNIQUE,
             password_hash TEXT,
-            phone_verified BOOLEAN NOT NULL DEFAULT FALSE,
             profile_token TEXT NOT NULL UNIQUE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
     # Migrate accounts created by the earlier phone-OTP implementation.
-    conn.execute("ALTER TABLE twiggy_users ALTER COLUMN phone DROP NOT NULL")
+    conn.execute("ALTER TABLE twiggy_users DROP COLUMN IF EXISTS phone")
+    conn.execute("ALTER TABLE twiggy_users DROP COLUMN IF EXISTS phone_verified")
     conn.execute("ALTER TABLE twiggy_users ALTER COLUMN password_hash DROP NOT NULL")
     conn.execute("ALTER TABLE twiggy_users ADD COLUMN IF NOT EXISTS google_sub TEXT")
     conn.execute("ALTER TABLE twiggy_users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE")
@@ -323,13 +321,16 @@ def verify_email(body: TokenBody):
 def forgot_password(body: EmailAction):
     email = _email(str(body.email))
     user = _get_user(email)
+    response = {"message": "If an account exists for that email, a password-reset link has been sent."}
     if user:
         try:
-            _deliver_action(email, "reset_password")
+            delivery = _deliver_action(email, "reset_password")
+            if "dev_token" in delivery:
+                response["dev_token"] = delivery["dev_token"]
         except HTTPException:
             # Avoid leaking account existence in the response.
             pass
-    return {"message": "If an account exists for that email, a password-reset link has been sent."}
+    return response
 
 
 @router.post("/password/reset")
