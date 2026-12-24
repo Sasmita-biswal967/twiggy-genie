@@ -124,10 +124,10 @@ def claim_chat_request(token: str, idempotency_key: str, request_hash: str) -> d
         if existing:
             if existing["request_hash"] != request_hash:
                 raise CommerceError("Idempotency-Key was already used with different request content")
-            return dict(existing)
+            return {**existing, "_created": False}
         record = {"request_hash": request_hash, "status": "in_progress", "response": None}
         CHAT_REQUESTS[record_key] = record
-        return dict(record)
+        return {**record, "_created": True}
 
     with _db_connect() as conn:
         _ensure_db(conn)
@@ -146,7 +146,7 @@ def claim_chat_request(token: str, idempotency_key: str, request_hash: str) -> d
     record = json.loads(row[0])
     if record["request_hash"] != request_hash:
         raise CommerceError("Idempotency-Key was already used with different request content")
-    return record
+    return {**record, "_created": inserted is not None}
 
 
 def complete_chat_request(token: str, idempotency_key: str, request_hash: str,
