@@ -498,12 +498,17 @@ def track_order(token: str, order_id: str) -> dict:
 
 
 def list_orders(token: str) -> list[dict]:
-    """Return the authenticated user's orders, newest first."""
+    """Advance and return the authenticated user's orders, newest first."""
     profile_for(token)
-    owned = [
-        {k: v for k, v in order.items() if k != "token"}
-        for order in ORDERS.values() if order.get("token") == token
-    ]
+    owned = []
+    for order_id, order in ORDERS.items():
+        if order.get("token") != token:
+            continue
+        previous_status = order["status"]
+        simulate_order_progress(order)
+        if order["status"] != previous_status:
+            _save_record("order", order_id, order)
+        owned.append({k: v for k, v in order.items() if k != "token"})
     return sorted(owned, key=lambda order: order.get("created_at", ""), reverse=True)
 
 
