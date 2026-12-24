@@ -45,7 +45,7 @@ For local tests only, set `APP_ENV=development` and `AUTH_DEV_RETURN_TOKEN=true`
 
 ## Data and migration
 
-PostgreSQL table `twiggy_users` stores email, password hash (nullable for Google-only accounts), Google subject, verification status, and the existing commerce profile token. Existing phone columns are made nullable for compatibility with accounts created by the previous draft implementation. The old OTP challenge table is dropped. Single-use, SHA-256-hashed email action tokens are stored in `twiggy_email_actions` with a 30-minute expiry.
+PostgreSQL table `twiggy_users` stores email, password hash (nullable for Google-only accounts), Google subject, verification status, and the existing commerce profile token. Legacy phone and phone-verification columns are dropped during migration, along with the old OTP challenge table. Accounts created by the unmerged phone-auth draft will retain their email/password/profile token but lose the obsolete phone fields. Single-use, SHA-256-hashed email action tokens are stored in `twiggy_email_actions` with a 30-minute expiry.
 
 The profile bearer token remains the identity used by the commerce API and MCP tools. Existing evaluator-token behavior is preserved.
 
