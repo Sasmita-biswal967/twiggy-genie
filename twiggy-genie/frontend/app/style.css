@@ -68,7 +68,7 @@
 .settings-symbol{width:44px;height:44px;display:grid;place-items:center;border-radius:14px;background:var(--mint);font-size:21px}
 .settings-card label{display:block;margin:15px 0 7px;color:var(--ink);font-size:11px;font-weight:800}
 .settings-card label small{margin-left:5px;color:var(--muted);font-size:9px;font-weight:500}
-.settings-card input,.settings-card select{width:100%;min-height:43px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);font:500 12px inherit;outline:none}
+.settings-card input,.settings-card select{width:100%;min-height:43px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);font:500 12px Arial,sans-serif;outline:none}
 .settings-card input:focus,.settings-card select:focus{border-color:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 12%,transparent)}
 .settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .settings-divider{height:1px;background:var(--line);margin:25px 0}
