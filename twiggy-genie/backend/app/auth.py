@@ -360,6 +360,11 @@ def verify_login_otp(body: OtpVerify) -> dict:
             "user": {"full_name": user["full_name"], "email": user["email"], "phone": phone}}
 
 
+@router.post("/register")
+def register(body: SignupBody):
+    return signup_account(body)
+
+
 @router.post("/login")
 def password_login(body: PasswordLogin):
     return login_password(body)
