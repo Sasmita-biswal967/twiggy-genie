@@ -138,6 +138,21 @@ class CommerceTests(unittest.TestCase):
         self.assertIsInstance(c.search_restaurants(self.t, min_rating=5), list)
         self.assertIsInstance(c.search_restaurants(self.t, max_eta=0), list)
 
+    def test_minimum_spice_filter(self):
+        token = c.create_profile({"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500})
+        spicy = c.search_restaurants(token, min_spice_level=4)
+        self.assertTrue(spicy)
+        restaurant_ids = {r["id"] for r in spicy}
+        matching_dishes = [
+            d for d in c.DISHES.values()
+            if d["restaurant_id"] in restaurant_ids
+            and c.allowed(d, c.profile_for(token))
+            and d.get("spice_level", 1) >= 4
+        ]
+        self.assertTrue(matching_dishes)
+        with self.assertRaisesRegex(c.CommerceError, "between 1 and 5"):
+            c.search_restaurants(token, min_spice_level=6)
+
     def test_user_isolation(self):
         other = c.create_profile({
             "diet": "veg",
