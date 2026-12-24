@@ -105,6 +105,8 @@ def _candidate_dishes(token: str, intent: dict, trace: list[str]) -> list[dict]:
     requested = _requested_dish(text)
     candidates: list[dict] = []
     for restaurant in restaurants:
+        if not restaurant["is_open"]:
+            continue
         menu = _tool(trace, "get_menu", c.get_menu, token, restaurant["id"])
         for dish in menu["dishes"]:
             name = dish["name"].lower()
