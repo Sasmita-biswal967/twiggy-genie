@@ -36,6 +36,8 @@ def _requested_max_eta(body: Chat) -> int | None:
             text,
         )
         matches += re.findall(r"(\d{1,3})[- ]minute\b", text)
+        if re.search(r"\b(?:actually|instead|change|make it|allow|acceptable|okay with|ok with|up to)\b", text):
+            matches += re.findall(r"\b(\d{1,3})\s*(?:minutes?|mins?)\b", text)
         limits.extend(int(value) for value in matches if 1 <= int(value) <= 240)
     return limits[-1] if limits else None
 
