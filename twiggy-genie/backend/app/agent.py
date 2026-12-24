@@ -28,7 +28,17 @@ def _fallback(token: str, message: str, profile: dict[str, Any]) -> dict[str, An
         return {"reply": c.view_cart(token), "tool_trace": ["view_cart"], "agent_mode": "fallback"}
     if any(x in low for x in ("order", "checkout", "place it", "confirm")) and not c.view_cart(token)["empty"]:
         preview = c.preview_order(token)
-        return {"reply": preview, "tool_trace": ["view_cart", "preview_order"], "requires_confirmation": True, "agent_mode": "fallback"}
+        return {
+            "reply": preview,
+            "tool_trace": ["view_cart", "preview_order"],
+            "requires_confirmation": True,
+            "pending_confirmation": {
+                "confirmation_id": preview["confirmation_id"],
+                "requires_extra_confirmation": preview["requires_extra_confirmation"],
+                "cart": preview["cart"],
+            },
+            "agent_mode": "fallback",
+        }
     return {
         "reply": "Gemini is not configured yet. Add GEMINI_API_KEY to the backend environment to enable restaurant search, menu recommendations, and natural-language ordering.",
         "tool_trace": [],
@@ -87,6 +97,7 @@ def chat(
 
         client = genai.Client(api_key=api_key)
         trace: list[str] = []
+        pending_preview: dict[str, Any] | None = None
         # Cache tool results within one chat request. Gemini can repeat an identical
         # function call while composing a response; never apply the same cart mutation twice.
         tool_result_cache: dict[str, dict[str, Any]] = {}
@@ -130,9 +141,11 @@ def chat(
             return c.view_cart(token)
 
         def preview_order() -> dict[str, Any]:
-            """Create a short-lived order preview. Show the exact items and total and ask the user for explicit confirmation. Never place an order."""
+            """Create a short-lived order preview. Show the exact items and total and ask the user for explicit confirmation. Never place an order in this tool call."""
+            nonlocal pending_preview
             trace.append("preview_order")
-            return c.preview_order(token)
+            pending_preview = c.preview_order(token)
+            return pending_preview
 
         system_instruction = (
             "You are Twiggy Genie, a careful Indian food-ordering assistant. "
@@ -143,9 +156,9 @@ def chat(
             "Never recommend or add dishes conflicting with the profile. Tool-side checks are authoritative. "
             "Only add items when the user clearly asks to add/order them; ask a concise question if ambiguous. "
             "Respect the user's budget and explain if no matching options exist. "
-            "For checkout, call preview_order, display exact items, quantities and total, then wait for explicit confirmation. "
-            "Never place an order: there is no placement tool in this chat agent. "
-            "For totals above INR 2000, explain that the checkout flow requires a separate second approval. "
+            "For checkout, call preview_order, display exact items, quantities and total, then wait for the user to say yes. "
+            "The web app handles the explicit yes as a separate authenticated place_order request using the returned preview ID. Never claim an order was placed before that request succeeds. "
+            "For totals above INR 2000, require a second distinct explicit approval after the initial yes. "
             "Format all prices as INR followed by the amount (for example, INR 184); do not use the rupee symbol."
         )
 
@@ -230,6 +243,12 @@ def chat(
         if response.function_calls:
             reply = "I couldn't finish retrieving the requested information. Please try again."
         result = {"reply": reply, "tool_trace": trace, "agent_mode": "gemini"}
+        if pending_preview is not None:
+            result["pending_confirmation"] = {
+                "confirmation_id": pending_preview["confirmation_id"],
+                "requires_extra_confirmation": pending_preview["requires_extra_confirmation"],
+                "cart": pending_preview["cart"],
+            }
         if idempotency_key is not None:
             c.complete_chat_request(token, idempotency_key, request_hash, result)
         return result
