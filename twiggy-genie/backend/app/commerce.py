@@ -462,6 +462,16 @@ def track_order(token: str, order_id: str) -> dict:
     return {k: v for k, v in order.items() if k != "token"}
 
 
+def list_orders(token: str) -> list[dict]:
+    """Return the authenticated user's orders, newest first."""
+    profile_for(token)
+    owned = [
+        {k: v for k, v in order.items() if k != "token"}
+        for order in ORDERS.values() if order.get("token") == token
+    ]
+    return sorted(owned, key=lambda order: order.get("created_at", ""), reverse=True)
+
+
 def cancel_order(token: str, order_id: str) -> dict:
     profile_for(token)
     order = ORDERS.get(order_id)
