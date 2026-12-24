@@ -70,6 +70,28 @@ class AgentTests(unittest.TestCase):
         ):
             c.claim_chat_request(self.token, "retry-key-2", "different-hash")
 
+    def test_fallback_chat_returns_server_side_pending_confirmation(self):
+        dish = next(
+            item for item in c.DISHES.values()
+            if item["veg_type"] == "veg"
+            and c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+            and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
+            and c.allowed(item, c.profile_for(self.token))
+            and item["price"] <= 1000
+        )
+        c.add_to_cart(self.token, dish["id"], 1)
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "", "GOOGLE_API_KEY": ""}):
+            result = chat(
+                Chat(message="Please prepare checkout."),
+                authorization=f"Bearer {self.token}",
+                idempotency_key=None,
+            )
+        pending = result["pending_confirmation"]
+        self.assertTrue(pending["confirmation_id"])
+        self.assertEqual(pending["cart"]["items"][0]["dish_id"], dish["id"])
+        self.assertIn("Reply yes", result["reply"])
+        self.assertFalse(c.CONFIRMATIONS[pending["confirmation_id"]]["used"])
+
     def test_duplicate_add_tool_call_runs_once(self):
         dish = next(
             item for item in c.DISHES.values()
