@@ -31,13 +31,13 @@ Set these on Render (never commit secrets):
 
 In Google Cloud Console, configure the OAuth consent screen and add the callback URL above as an authorized redirect URI. Add the deployed frontend domain to authorized JavaScript origins if requested by the console.
 
-### Email delivery (SMTP)
-For Gmail SMTP, use a dedicated Google account and a Google App Password (requires 2-Step Verification); do not use the account's normal password.
-- `SMTP_HOST=smtp.gmail.com`
-- `SMTP_PORT=587`
-- `SMTP_USERNAME=your-sender@gmail.com`
-- `SMTP_PASSWORD=your-16-character-app-password`
-- `SMTP_FROM=your-sender@gmail.com`
+### Email delivery (Resend HTTPS API)
+Configure these environment variables on Render; never commit the API key:
+- `RESEND_API_KEY` — API key created in the Resend dashboard.
+- `RESEND_FROM_EMAIL=onboarding@resend.dev` — temporary testing sender. With this shared sender, Resend restricts delivery to the email address associated with your Resend account. To send to arbitrary users, verify a domain you own in Resend and use a sender address on that domain.
+- `FRONTEND_URL` — deployed frontend origin used to construct verification and reset links.
+
+The backend sends through Resend's HTTPS API on port 443, avoiding SMTP egress restrictions on Render Free. Resend's free plan and sender restrictions still apply.
 
 Set `APP_ENV=production`. Do not set `AUTH_DEV_RETURN_TOKEN=true` in production.
 
