@@ -121,6 +121,16 @@ export default function Home() {
     finally { setBusy(false); }
   }
 
+  async function resendOtp() {
+    setBusy(true);
+    try {
+      const data = await request('/api/auth/otp/send', { phone, purpose: authMode === 'verify' ? 'verify_phone' : 'login' });
+      setDevOtp(data.dev_otp || '');
+      setNotice(data.message || 'If the number is eligible, an OTP has been sent.');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not resend OTP'); }
+    finally { setBusy(false); }
+  }
+
   async function verifyOtp(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -232,7 +242,7 @@ export default function Home() {
             <label htmlFor="password">Password</label><input id="password" type="password" value={password} onChange={e=>setPassword(e.target.value)} required />
           </> : <>
             <label htmlFor="phone">Phone number</label><input id="phone" type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="+919876543210" required />
-            {authMode==='verify' || authMode==='otp' ? <><label htmlFor="otp">One-time password</label><input id="otp" inputMode="numeric" autoComplete="one-time-code" value={otp} onChange={e=>setOtp(e.target.value)} placeholder="Enter OTP" required />{devOtp&&<small>Development OTP: {devOtp}</small>}</> : null}
+            {authMode==='verify' || authMode==='otp' ? <><label htmlFor="otp">One-time password</label><input id="otp" inputMode="numeric" autoComplete="one-time-code" value={otp} onChange={e=>setOtp(e.target.value)} placeholder="Enter OTP" required />{devOtp&&<small>Development OTP: {devOtp}</small>}<button type="button" onClick={resendOtp} disabled={busy}>Resend OTP</button></> : null}
           </>}
           <button className="primary-btn profile-submit" type="submit" disabled={busy}>{busy?'Please wait…':authMode==='register'?'Create account':authMode==='login'?'Sign in':authMode==='otp'?'Send OTP':'Verify phone'} <span>↗</span></button>
           <div className="privacy-note">{notice || 'Your account and food preferences stay linked to your profile.'}</div>
