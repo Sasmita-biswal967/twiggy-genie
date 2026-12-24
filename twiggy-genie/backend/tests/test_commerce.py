@@ -172,12 +172,12 @@ class CommerceTests(unittest.TestCase):
             "name": "Fast expensive dish", "veg_type": "veg", "jain_friendly": True,
             "allergens": [], "price": 300, "prep_minutes": 1, "spice_level": 1,
         }
-        with patch.dict(c.RESTAURANTS, {"R-SEARCH-TEST": restaurant}), \\
-             patch.dict(c.DISHES, {
-                 "D-SEARCH-CHEAP": slow_cheap,
-                 "D-SEARCH-FAST": fast_expensive,
-             }):
-            results = c.search_restaurants(token, max_price=150, max_eta=20)
+        with patch.dict(c.RESTAURANTS, {"R-SEARCH-TEST": restaurant}):
+            with patch.dict(c.DISHES, {
+                "D-SEARCH-CHEAP": slow_cheap,
+                "D-SEARCH-FAST": fast_expensive,
+            }):
+                results = c.search_restaurants(token, max_price=150, max_eta=20)
         self.assertNotIn("R-SEARCH-TEST", {item["id"] for item in results})
 
     def test_price_filter_eta_is_calculated_from_a_qualifying_dish(self):
@@ -199,12 +199,12 @@ class CommerceTests(unittest.TestCase):
             "name": "Fast expensive dish", "veg_type": "veg", "jain_friendly": True,
             "allergens": [], "price": 300, "prep_minutes": 1, "spice_level": 1,
         }
-        with patch.dict(c.RESTAURANTS, {"R-SEARCH-ETA": restaurant}), \\
-             patch.dict(c.DISHES, {
-                 "D-SEARCH-ETA-CHEAP": slow_cheap,
-                 "D-SEARCH-ETA-FAST": fast_expensive,
-             }):
-            results = c.search_restaurants(token, max_price=150)
+        with patch.dict(c.RESTAURANTS, {"R-SEARCH-ETA": restaurant}):
+            with patch.dict(c.DISHES, {
+                "D-SEARCH-ETA-CHEAP": slow_cheap,
+                "D-SEARCH-ETA-FAST": fast_expensive,
+            }):
+                results = c.search_restaurants(token, max_price=150)
         result = next(item for item in results if item["id"] == "R-SEARCH-ETA")
         self.assertEqual(
             result["eta_minutes"],
