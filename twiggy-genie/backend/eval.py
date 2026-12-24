@@ -101,6 +101,7 @@ def _candidate_dishes(token: str, intent: dict, trace: list[str]) -> list[dict]:
         veg_only=profile["diet"] in {"veg", "jain"},
         max_price=per_item_cap,
         max_eta=30 if "30 minutes" in text else None,
+        min_spice_level=4 if "spicy" in text else None,
     )
     requested = _requested_dish(text)
     candidates: list[dict] = []
