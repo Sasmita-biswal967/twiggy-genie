@@ -107,7 +107,7 @@ export default function Home() {
 
   useEffect(() => {
     function onGoogleMessage(event: MessageEvent) {
-      if (event.origin !== window.location.origin || !event.data?.token || !event.data?.profile) return;
+      if (event.origin !== new URL(API).origin || !event.data?.token || !event.data?.profile) return;
       acceptSession(event.data);
       setNotice('Signed in with Google.');
     }
