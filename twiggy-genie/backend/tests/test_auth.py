@@ -32,7 +32,7 @@ class AuthApiTests(unittest.TestCase):
         self.db.stop()
         self.env.stop()
 
-    def _register_and_verify(self):
+    def _register(self):
         response = self.client.post("/api/auth/register", json={
             "full_name": "Test User",
             "email": "test@example.com",
@@ -44,13 +44,11 @@ class AuthApiTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
-        self.assertTrue(body["verification_required"])
-        self.assertTrue(body["dev_token"])
-        verify = self.client.post("/api/auth/email/verify", json={"token": body["dev_token"]})
-        self.assertEqual(verify.status_code, 200, verify.text)
-        return verify.json()
+        self.assertIn("token", body)
+        self.assertFalse(body["user"]["email_verified"])
+        return body
 
-    def test_registration_requires_email_verification(self):
+    def test_registration_signs_user_in_without_email_verification(self):
         response = self.client.post("/api/auth/register", json={
             "full_name": "Test User",
             "email": "test@example.com",
@@ -60,19 +58,20 @@ class AuthApiTests(unittest.TestCase):
         login = self.client.post("/api/auth/login", json={
             "email": "test@example.com", "password": "correct-horse-battery"
         })
-        self.assertEqual(login.status_code, 403)
+        self.assertEqual(login.status_code, 200, login.text)
+        self.assertIn('token', login.json())
 
     def test_email_password_login_after_verification(self):
-        self._register_and_verify()
+        self._register()
         response = self.client.post("/api/auth/login", json={
             "email": "TEST@example.com", "password": "correct-horse-battery"
         })
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn("token", response.json())
-        self.assertTrue(response.json()["user"]["email_verified"])
+        self.assertFalse(response.json()["user"]["email_verified"])
 
     def test_password_reset_token_is_single_use(self):
-        self._register_and_verify()
+        self._register()
         sent = self.client.post("/api/auth/password/forgot", json={"email": "test@example.com"})
         self.assertEqual(sent.status_code, 200)
         self.assertIn("dev_token", sent.json())
@@ -90,7 +89,7 @@ class AuthApiTests(unittest.TestCase):
         self.assertEqual(login.status_code, 200, login.text)
 
     def test_profile_update_keeps_bearer_auth(self):
-        session = self._register_and_verify()
+        session = self._register()
         response = self.client.patch(
             "/api/profile",
             headers={"Authorization": "Bearer " + session["token"]},
