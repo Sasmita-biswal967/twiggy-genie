@@ -79,3 +79,25 @@ These are results from the deterministic commerce/tool-pipeline mode. No LLM/pro
 The supplied high-value sample has a ₹400 profile budget, so it is blocked by that budget before reaching the separate ₹2,000 approval gate. The independent high-value probe uses a higher budget to test the second-approval gate directly. Sample intents create previews where expected; they do not place orders without user confirmation.
 
 **Reproducibility note:** rerun `python eval.py` to generate the full per-intent `backend/eval-results.json` artifact for the current code and environment. Aggregate figures above are the reported run and should be refreshed whenever the evaluation script, fixtures or commerce logic changes.
+
+
+## Acceptance status (reviewed 2026-12-24)
+
+| Requirement | Repository implementation | Verification still required |
+|---|---|---|
+| M1 Auth/profile | Email/password + Google OAuth routes, profile preferences, opaque bearer token; eval token creates fresh profiles | Live registration/login, persistence and account isolation checks |
+| M2 Commerce API | Dataset-backed search/menu/cart/order API, cuisine/veg/price/rating/ETA/spice filters, budget and closed-restaurant checks, simulator lifecycle | Run full REST and deployed regression suite |
+| M3 MCP | Streamable HTTP MCP app is mounted by `app.main:app` at `/mcp`; eight required tools plus exact cart quantity update; bearer token validated per call | Re-run MCP Inspector against deployed endpoint and exercise every tool with two users |
+| M4 Genie | Gemini function-calling agent, chat history, tool trace, safe menu/cart/preview tools; web UI has a live cart and manual confirmation checkout | Still needs chat-driven confirmation-to-placement and end-to-end multi-turn acceptance tests; chat responses are not currently streamed |
+| M5 Guardrails | Server-side diet/allergen, budget, restaurant-open, cart snapshot, expiry, one-use and high-value approval checks; restaurant descriptions are not passed to the model tools | Expand adversarial regression tests and test through deployed MCP |
+| M6 Evals | Reproducible 40-intent deterministic commerce pipeline plus independent high-value and injection probes | Not an LLM or external MCP-client evaluation; rerun after current changes and publish fresh results |
+
+The repository's active MCP implementation is in `backend/app/main.py` and is deployed with the FastAPI app. There is no separate MCP process to deploy.
+
+### Current CI
+
+GitHub Actions runs the backend pytest suite and frontend production build on pushes and pull requests to `main`. A green CI run is required before treating a commit as verified.
+
+### Important evaluation scope
+
+The M6 report in this README is a previously reported deterministic run. It must be regenerated after changes to commerce, tools, fixtures or evaluation logic. Do not describe it as a Gemini or real MCP-client benchmark.
