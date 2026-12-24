@@ -128,6 +128,60 @@ class AuthApiTests(unittest.TestCase):
         self.assertEqual(response.json()["city"], "Mumbai")
         self.assertEqual(response.json()["budget"], 900)
 
+    def test_profile_update_changes_food_and_delivery_preferences(self):
+        session = self._register()
+        headers = {"Authorization": "Bearer " + session["token"]}
+        response = self.client.patch("/api/profile", headers=headers, json={
+            "diet": "jain",
+            "allergens": ["Peanut", "dairy", "peanuts"],
+            "city": "Mumbai",
+            "budget": 1200,
+            "address": "12 Example Road",
+            "lat": 19.076,
+            "lng": 72.8777,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["diet"], "jain")
+        self.assertEqual(response.json()["allergens"], ["dairy", "peanuts"])
+        self.assertEqual(response.json()["city"], "Mumbai")
+        self.assertEqual(response.json()["budget"], 1200)
+        self.assertEqual(response.json()["address"], "12 Example Road")
+        self.assertEqual(response.json()["lat"], 19.076)
+        self.assertEqual(response.json()["lng"], 72.8777)
+
+        current = self.client.get("/api/profile", headers=headers)
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertEqual(current.json(), response.json())
+
+    def test_profile_update_rejects_missing_authentication(self):
+        response = self.client.patch("/api/profile", json={"budget": 900})
+        self.assertEqual(response.status_code, 401)
+
+    def test_profile_update_rejects_invalid_values(self):
+        session = self._register()
+        headers = {"Authorization": "Bearer " + session["token"]}
+        for payload in (
+            {"diet": "pescatarian"},
+            {"budget": 0},
+            {"budget": 100001},
+            {"city": "   "},
+            {"lat": 19.0},
+            {"lng": 72.0},
+            {"allergens": [" " ]},
+        ):
+            with self.subTest(payload=payload):
+                response = self.client.patch("/api/profile", headers=headers, json=payload)
+                self.assertEqual(response.status_code, 422, response.text)
+
+    def test_profile_update_rejects_empty_patch(self):
+        session = self._register()
+        response = self.client.patch(
+            "/api/profile",
+            headers={"Authorization": "Bearer " + session["token"]},
+            json={},
+        )
+        self.assertEqual(response.status_code, 422)
+
     def test_invalid_email_token_is_rejected(self):
         response = self.client.post("/api/auth/email/verify", json={"token": "x" * 32})
         self.assertEqual(response.status_code, 400)
