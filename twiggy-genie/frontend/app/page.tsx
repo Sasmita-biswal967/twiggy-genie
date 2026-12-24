@@ -304,7 +304,7 @@ export default function Home() {
   async function placeOrder() {
     if (placingOrderRef.current || busy || !preview?.confirmation_id) return;
     placingOrderRef.current = true;
-    if (preview.requires_extra_confirmation && !highValueApproved) { setHighValueApproved(true); return; }
+    if (preview.requires_extra_confirmation && !highValueApproved) { placingOrderRef.current = false; setHighValueApproved(true); return; }
     setBusy(true);
     try {
       const data = await request('/api/orders/place', { confirmation_id: preview.confirmation_id, high_value_approval: highValueApproved });
