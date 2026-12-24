@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from . import commerce as c
+from .auth import router as auth_router
 
 
 @asynccontextmanager
@@ -94,6 +95,26 @@ def signup(profile: Profile):
 @app.get("/api/profile")
 def get_profile(authorization: str | None = Header(default=None)):
     return c.profile_for(auth(authorization))
+
+
+@app.patch("/api/profile")
+def update_profile(payload: dict, authorization: str | None = Header(default=None)):
+    token = auth(authorization)
+    allowed = {"diet", "allergens", "city", "budget", "address", "lat", "lng"}
+    if not payload or set(payload) - allowed:
+        raise HTTPException(422, "Provide valid profile fields")
+    if "diet" in payload and payload["diet"] not in {"veg", "jain", "eggetarian", "nonveg"}:
+        raise HTTPException(422, "Unsupported diet")
+    profile = c.profile_for(token)
+    updated = dict(profile)
+    updated.update(payload)
+    if "allergens" in payload:
+        updated["allergens"] = [c.norm(x) for x in payload["allergens"]]
+    if "budget" in payload and (not isinstance(payload["budget"], int) or payload["budget"] < 1):
+        raise HTTPException(422, "Budget must be a positive integer")
+    c.TOKENS[token] = updated
+    c._save_record("profile", token, updated)
+    return updated
 
 
 @app.get("/api/restaurants")
@@ -273,6 +294,7 @@ def capabilities():
 from .agent import router as agent_router
 
 app.include_router(agent_router)
+app.include_router(auth_router)
 
 # Mount last: Starlette checks routes in order and this root mount is a fallback.
 if mcp_app is not None:
