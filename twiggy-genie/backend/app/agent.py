@@ -37,7 +37,7 @@ def _requested_max_eta(body: Chat) -> int | None:
         )
         matches += re.findall(r"(\d{1,3})[- ]minute\b", text)
         limits.extend(int(value) for value in matches if 1 <= int(value) <= 240)
-    return min(limits) if limits else None
+    return limits[-1] if limits else None
 
 
 def _fallback(token: str, message: str, profile: dict[str, Any]) -> dict[str, Any]:
