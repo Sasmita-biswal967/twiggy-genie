@@ -98,12 +98,14 @@ def chat(
             max_price: float | None = None,
             min_rating: float | None = None,
             max_eta: int | None = None,
+            min_spice_level: int | None = None,
         ) -> dict[str, Any]:
-            """Search restaurants in the authenticated user's profile city with optional cuisine, vegetarian, price, rating and ETA filters."""
+            """Search restaurants in the authenticated user's profile city with cuisine, vegetarian, price, rating, ETA and minimum spice-level filters."""
             trace.append("search_restaurants")
             args = {k: v for k, v in {
                 "cuisine": cuisine, "veg_only": veg_only, "max_price": max_price,
                 "min_rating": min_rating, "max_eta": max_eta,
+                "min_spice_level": min_spice_level,
             }.items() if v is not None}
             return c.search_restaurants(token, **args)
 
