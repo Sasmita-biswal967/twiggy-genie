@@ -25,7 +25,7 @@ _LOCAL_OTPS: dict[tuple[str, str], dict[str, Any]] = {}
 
 
 def _production() -> bool:
-    return os.getenv("APP_ENV", "development").lower() == "production"
+    return os.getenv("APP_ENV", "production").lower() == "production"
 
 
 def _connect():
