@@ -175,6 +175,25 @@ class CommerceTests(unittest.TestCase):
         self.assertEqual(result["status"], "PLACED")
         self.assertNotIn("token", result)
 
+    def test_order_history_advances_simulator_and_is_user_scoped(self):
+        other = c.create_profile({"diet": "veg", "city": "Bengaluru"})
+        old = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
+        c.ORDERS["TG-OWNER123"] = {
+            "order_id": "TG-OWNER123", "token": self.t, "status": "PLACED",
+            "cart": {"items": [], "total": 100, "eta_minutes": 1},
+            "created_at": old,
+        }
+        c.ORDERS["TG-OTHER123"] = {
+            "order_id": "TG-OTHER123", "token": other, "status": "PLACED",
+            "cart": {"items": [], "total": 100, "eta_minutes": 1},
+            "created_at": old,
+        }
+        with patch.dict("os.environ", {"ORDER_SIMULATOR_SECONDS_PER_ETA_MINUTE": "0.01"}):
+            history = c.list_orders(self.t)
+        self.assertEqual([x["order_id"] for x in history], ["TG-OWNER123"])
+        self.assertEqual(history[0]["status"], "DELIVERED")
+        self.assertNotIn("token", history[0])
+
     def test_other_user_cannot_track_order(self):
         other = c.create_profile({"diet": "veg"})
         order_id = "TG-MOCK1234"
