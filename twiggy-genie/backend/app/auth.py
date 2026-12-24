@@ -1,7 +1,7 @@
 """Email/password and Google OAuth authentication for Twiggy Genie.
 
 Email verification and password reset use short-lived, single-use tokens delivered
-through configured SMTP. Google sign-in uses the OAuth 2.0 authorization-code flow.
+through the Resend HTTPS API. Google sign-in uses the OAuth 2.0 authorization-code flow.
 """
 from __future__ import annotations
 
@@ -9,9 +9,10 @@ import hashlib
 import hmac
 import os
 import secrets
-import smtplib
+import json
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 from typing import Any
 from urllib.parse import urlencode
 
@@ -189,23 +190,33 @@ def _frontend_url() -> str:
 
 
 def _send_email(to: str, subject: str, body: str) -> None:
-    host = os.getenv("SMTP_HOST")
-    username = os.getenv("SMTP_USERNAME")
-    password = os.getenv("SMTP_PASSWORD")
-    sender = os.getenv("SMTP_FROM", username or "")
-    if not all((host, username, password, sender)):
-        raise HTTPException(503, "Email delivery is not configured. Set SMTP settings on the backend.")
-    message = EmailMessage()
-    message["Subject"] = subject
-    message["From"] = sender
-    message["To"] = to
-    message.set_content(body)
+    """Send transactional email through Resend's HTTPS API (Render-safe)."""
+    api_key = os.getenv("RESEND_API_KEY")
+    sender = os.getenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
+    if not api_key:
+        raise HTTPException(503, "Email delivery is not configured. Set RESEND_API_KEY on the backend.")
+
+    payload = json.dumps({
+        "from": sender,
+        "to": [to],
+        "subject": subject,
+        "text": body,
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
     try:
-        with smtplib.SMTP(host, int(os.getenv("SMTP_PORT", "587")), timeout=15) as server:
-            server.starttls()
-            server.login(username, password)
-            server.send_message(message)
-    except (OSError, smtplib.SMTPException, ValueError) as exc:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            if not 200 <= response.status < 300:
+                raise HTTPException(502, "Email delivery is temporarily unavailable.")
+            response.read()
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         raise HTTPException(502, "Email delivery is temporarily unavailable.") from exc
 
 
