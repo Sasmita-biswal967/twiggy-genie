@@ -70,6 +70,37 @@ class AgentTests(unittest.TestCase):
         ):
             c.claim_chat_request(self.token, "retry-key-2", "different-hash")
 
+    def test_chat_first_idempotency_key_executes_and_replays(self):
+        body = Chat(message="Find spicy vegetarian food under 300.")
+        headers = {"authorization": f"Bearer {self.token}"}
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "", "GOOGLE_API_KEY": ""}):
+            first = chat(
+                body,
+                **headers,
+                idempotency_key="first-chat-request-key",
+            )
+            replay = chat(
+                body,
+                **headers,
+                idempotency_key="first-chat-request-key",
+            )
+        self.assertEqual(first, replay)
+        self.assertEqual(first["agent_mode"], "fallback")
+        record = c.claim_chat_request(
+            self.token,
+            "first-chat-request-key",
+            __import__("hashlib").sha256(
+                __import__("json").dumps(
+                    {"message": body.message, "history": []},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                ).encode("utf-8")
+            ).hexdigest(),
+        )
+        self.assertEqual(record["status"], "complete")
+        self.assertFalse(record["_created"])
+
     def test_fallback_chat_returns_server_side_pending_confirmation(self):
         dish = next(
             item for item in c.DISHES.values()
