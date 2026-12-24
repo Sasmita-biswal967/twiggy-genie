@@ -2,8 +2,14 @@ services:
   - type: web
     name: twiggy-genie-api
     runtime: docker
-    rootDir: backend
+    rootDir: twiggy-genie/backend
     healthCheckPath: /health
     envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
       - key: CORS_ORIGINS
+        sync: false
+      - key: FRONTEND_URL
         sync: false
