@@ -11,6 +11,7 @@ type Cart = { items: CartItem[]; total: number; eta_minutes?: number; empty?: bo
 type Message = { role: 'assistant' | 'user'; text: string; trace?: string[] };
 type Preview = { confirmation_id: string; requires_extra_confirmation: boolean; cart: Cart; expires_in_seconds?: number };
 type Order = { order_id: string; status: string; total?: number; eta_minutes?: number; created_at?: string; cart?: Cart; status_history?: { status: string; at: string }[] };
+type ChatConfirmation = { confirmation_id: string; requires_extra_confirmation: boolean; second_approval_received?: boolean; cart: Cart };
 
 const cuisines = ['All', 'North Indian', 'South Indian', 'Biryani', 'Chinese', 'Street Food', 'Healthy', 'Desserts', 'Seafood'];
 const quickPrompts = ['Find top-rated vegetarian food', 'Show me biryani under ₹300', 'Recommend something spicy', 'What can I order quickly?'];
@@ -46,6 +47,7 @@ export default function Home() {
   const [notice, setNotice] = useState('');
   const [activeTab, setActiveTab] = useState<'discover' | 'genie' | 'orders'>('discover');
   const [orders, setOrders] = useState<Order[]>([]);
+  const [chatConfirmation, setChatConfirmation] = useState<ChatConfirmation | null>(null);
   const [trackingBusy, setTrackingBusy] = useState(false);
 
   const request = useCallback(async (path: string, body?: unknown, extraHeaders: Record<string, string> = {}) => {
@@ -263,14 +265,50 @@ export default function Home() {
   async function sendMessage(text = input) {
     const message = text.trim();
     if (!message || !token || busy) return;
+    const affirmative = /^(yes|yeah|yep|confirm|place it|go ahead|proceed|i approve)([.! ]*)$/i.test(message);
+    const negative = /^(no|nope|cancel|don't place|do not place)([.! ]*)$/i.test(message);
+    const pending = chatConfirmation;
     setInput('');
     setMessages(current => [...current, { role: 'user', text: message }]);
     setBusy(true);
     setActiveTab('genie');
+
+    if (pending && (affirmative || negative)) {
+      try {
+        if (negative) {
+          setChatConfirmation(null);
+          setMessages(current => [...current, { role: 'assistant', text: 'No order was placed. I cancelled this checkout preview; your basket is unchanged.' }]);
+          return;
+        }
+        if (pending.requires_extra_confirmation && !pending.second_approval_received) {
+          setChatConfirmation({ ...pending, second_approval_received: true });
+          setMessages(current => [...current, { role: 'assistant', text: `This order is above ₹2,000. I need one more explicit approval for the ${money(pending.cart.total)} total. Reply “yes” again only if you approve this amount.` }]);
+          return;
+        }
+        const placed = await request('/api/orders/place', {
+          confirmation_id: pending.confirmation_id,
+          high_value_approval: pending.requires_extra_confirmation && !!pending.second_approval_received,
+        });
+        const order: Order = { order_id: placed.order_id, status: placed.status || 'PLACED', total: placed.total, eta_minutes: placed.eta_minutes };
+        setOrders(current => [order, ...current.filter(x => x.order_id !== order.order_id)]);
+        setChatConfirmation(null);
+        setMessages(current => [...current, { role: 'assistant', text: `Your order ${order.order_id} is confirmed and currently ${order.status}. Open Orders to follow delivery progress.` }]);
+        await refreshCart();
+        await loadOrders();
+        setActiveTab('orders');
+      } catch (error) {
+        setChatConfirmation(null);
+        setMessages(current => [...current, { role: 'assistant', text: error instanceof Error ? error.message : 'The order could not be placed. Please review your basket and preview again.' }]);
+      } finally { setBusy(false); }
+      return;
+    }
+
+    if (pending) setChatConfirmation(null);
     try {
       const idempotencyKey = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `tg-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const data = await request('/api/chat', { message, history: messages.slice(-10).map(m => ({ role: m.role, content: m.text })) }, { 'Idempotency-Key': idempotencyKey });
       setMessages(current => [...current, { role: 'assistant', text: typeof data.reply === 'string' ? data.reply : JSON.stringify(data.reply, null, 2), trace: data.tool_trace || [] }]);
+      if (data.pending_confirmation?.confirmation_id) setChatConfirmation(data.pending_confirmation);
       await refreshCart();
     } catch (error) {
       setMessages(current => [...current, { role: 'assistant', text: error instanceof Error ? error.message : 'Genie could not complete that request. Please try again.' }]);
