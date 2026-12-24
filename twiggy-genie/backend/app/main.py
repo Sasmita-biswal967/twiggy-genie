@@ -273,6 +273,11 @@ try:
         return c.add_to_cart(mcp_token(ctx), dish_id, quantity)
 
     @mcp.tool()
+    def update_cart_item(ctx: Context, dish_id: str, quantity: int) -> dict:
+        """Set a cart item's quantity exactly; quantity 0 removes it. Rechecks budget, diet, allergens and restaurant availability."""
+        return c.set_cart_item_quantity(mcp_token(ctx), dish_id, quantity)
+
+    @mcp.tool()
     def view_cart(ctx: Context) -> dict:
         """View the authenticated user's cart and total."""
         return c.view_cart(mcp_token(ctx))
