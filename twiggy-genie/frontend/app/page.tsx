@@ -307,7 +307,11 @@ export default function Home() {
     try {
       const idempotencyKey = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `tg-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const data = await request('/api/chat', { message, history: messages.slice(-10).map(m => ({ role: m.role, content: m.text })) }, { 'Idempotency-Key': idempotencyKey });
-      setMessages(current => [...current, { role: 'assistant', text: typeof data.reply === 'string' ? data.reply : JSON.stringify(data.reply, null, 2), trace: data.tool_trace || [] }]);
+      const replyText = typeof data.reply === 'string' ? data.reply : JSON.stringify(data.reply, null, 2);
+      const diagnosticText = typeof data.diagnostic === 'string' && data.diagnostic.trim()
+        ? `\\n\\nProvider diagnostic: ${data.error_type || 'Error'} — ${data.diagnostic}`
+        : '';
+      setMessages(current => [...current, { role: 'assistant', text: replyText + diagnosticText, trace: data.tool_trace || [] }]);
       if (data.pending_confirmation?.confirmation_id) setChatConfirmation(data.pending_confirmation);
       await refreshCart();
     } catch (error) {
