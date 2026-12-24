@@ -60,6 +60,15 @@ class Profile(BaseModel):
     lat: float | None = None
     lng: float | None = None
 
+class ProfileUpdate(BaseModel):
+    diet: str | None = None
+    allergens: list[str] | None = Field(default=None, max_length=50)
+    city: str | None = Field(default=None, min_length=1, max_length=100)
+    budget: int | None = Field(default=None, ge=1, le=100000)
+    address: str | None = Field(default=None, max_length=500)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lng: float | None = Field(default=None, ge=-180, le=180)
+
 
 class Add(BaseModel):
     dish_id: str
@@ -103,20 +112,27 @@ def get_profile(authorization: str | None = Header(default=None)):
 
 
 @app.patch("/api/profile")
-def update_profile(payload: dict, authorization: str | None = Header(default=None)):
+def update_profile(payload: ProfileUpdate, authorization: str | None = Header(default=None)):
     token = auth(authorization)
-    allowed = {"diet", "allergens", "city", "budget", "address", "lat", "lng"}
-    if not payload or set(payload) - allowed:
-        raise HTTPException(422, "Provide valid profile fields")
-    if "diet" in payload and payload["diet"] not in {"veg", "jain", "eggetarian", "nonveg"}:
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "Provide at least one profile field to update")
+    if "diet" in changes and changes["diet"] not in {"veg", "jain", "eggetarian", "nonveg"}:
         raise HTTPException(422, "Unsupported diet")
+    if "allergens" in changes:
+        if any(not isinstance(item, str) or not item.strip() or len(item.strip()) > 60 for item in changes["allergens"]):
+            raise HTTPException(422, "Each allergen must contain 1 to 60 characters")
+        changes["allergens"] = sorted({c.norm(item) for item in changes["allergens"]})
+    if "city" in changes:
+        changes["city"] = changes["city"].strip()
+        if not changes["city"]:
+            raise HTTPException(422, "City cannot be empty")
+    if "address" in changes:
+        changes["address"] = changes["address"].strip()
+    if ("lat" in changes) != ("lng" in changes):
+        raise HTTPException(422, "Latitude and longitude must be updated together")
     profile = c.profile_for(token)
-    updated = dict(profile)
-    updated.update(payload)
-    if "allergens" in payload:
-        updated["allergens"] = [c.norm(x) for x in payload["allergens"]]
-    if "budget" in payload and (not isinstance(payload["budget"], int) or payload["budget"] < 1):
-        raise HTTPException(422, "Budget must be a positive integer")
+    updated = {**profile, **changes}
     c.TOKENS[token] = updated
     c._save_record("profile", token, updated)
     return updated
