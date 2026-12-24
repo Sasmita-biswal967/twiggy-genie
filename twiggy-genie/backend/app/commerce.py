@@ -402,6 +402,12 @@ def simulate_order_progress(order: dict, now: datetime | None = None) -> dict:
     Set ORDER_SIMULATOR_SECONDS_PER_ETA_MINUTE to tune the demo speed.
     Tracking lazily advances and persists state, so no always-on worker is needed.
     """
+    legacy_statuses = {
+        "confirmed": "PLACED", "placed": "PLACED", "accepted": "ACCEPTED",
+        "preparing": "PREPARING", "out_for_delivery": "OUT_FOR_DELIVERY",
+        "delivered": "DELIVERED", "cancelled": "CANCELLED",
+    }
+    order["status"] = legacy_statuses.get(order["status"], order["status"])
     if order["status"] in ("DELIVERED", "CANCELLED"):
         return order
     created_at = datetime.fromisoformat(order["created_at"])
@@ -463,7 +469,7 @@ def cancel_order(token: str, order_id: str) -> dict:
         raise CommerceError("Order not found")
     simulate_order_progress(order)
     if order["status"] not in ("PLACED", "ACCEPTED"):
-        raise CommerceError("Order can only be cancelled while PLACED or ACCEPTED")
+        raise CommerceError("Order cannot be cancelled after preparation begins; cancellation is allowed only while PLACED or ACCEPTED")
     order["status"] = "CANCELLED"
     order.setdefault("status_history", []).append({
         "status": "CANCELLED", "at": datetime.now(timezone.utc).isoformat()
