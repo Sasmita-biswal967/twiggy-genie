@@ -20,6 +20,26 @@ class Chat(BaseModel):
     history: list[dict[str, str]] = Field(default_factory=list)
 
 
+def _requested_max_eta(body: Chat) -> int | None:
+    """Keep an explicit delivery-time limit from the user's chat turns."""
+    user_messages = [
+        item.get("content") or item.get("text") or ""
+        for item in body.history[-10:]
+        if item.get("role") == "user"
+    ]
+    user_messages.append(body.message)
+    limits: list[int] = []
+    for message in user_messages:
+        text = str(message).lower()
+        matches = re.findall(
+            r"(?:arriv\\w*|deliver\\w*|within|in)\\D{0,12}(\\d{1,3})\\s*(?:minutes?|mins?)",
+            text,
+        )
+        matches += re.findall(r"(\\d{1,3})[- ]minute\\b", text)
+        limits.extend(int(value) for value in matches if 1 <= int(value) <= 240)
+    return min(limits) if limits else None
+
+
 def _fallback(token: str, message: str, profile: dict[str, Any]) -> dict[str, Any]:
     low = message.strip().lower()
     if re.fullmatch(r"(hi|hello|hey|good morning|good afternoon|good evening)[!. ]*", low):
@@ -69,6 +89,8 @@ def chat(
         profile = c.profile_for(token)
     except c.CommerceError as exc:
         raise HTTPException(401, str(exc))
+
+    requested_max_eta = _requested_max_eta(body)
 
     request_hash = hashlib.sha256(
         json.dumps(
@@ -124,21 +146,43 @@ def chat(
         ) -> dict[str, Any]:
             """Search restaurants in the authenticated user's profile city with cuisine, vegetarian, price, rating, ETA and minimum spice-level filters."""
             trace.append("search_restaurants")
+            effective_eta = min(x for x in (max_eta, requested_max_eta) if x is not None) if any(
+                x is not None for x in (max_eta, requested_max_eta)
+            ) else None
             args = {k: v for k, v in {
                 "cuisine": cuisine, "veg_only": veg_only, "max_price": max_price,
-                "min_rating": min_rating, "max_eta": max_eta,
+                "min_rating": min_rating, "max_eta": effective_eta,
                 "min_spice_level": min_spice_level,
             }.items() if v is not None}
             return c.search_restaurants(token, **args)
 
-        def get_menu(restaurant_id: str) -> dict[str, Any]:
-            """Get a restaurant menu already filtered for the authenticated user's diet and allergens. Use a restaurant ID returned by search_restaurants."""
+        def get_menu(restaurant_id: str, max_eta: int | None = None) -> dict[str, Any]:
+            """Get a diet- and allergen-filtered menu. Preserve the user's requested maximum delivery ETA when selecting dishes."""
             trace.append("get_menu")
-            return c.get_menu(token, restaurant_id=restaurant_id)
+            menu = c.get_menu(token, restaurant_id=restaurant_id)
+            effective_eta = min(x for x in (max_eta, requested_max_eta) if x is not None) if any(
+                x is not None for x in (max_eta, requested_max_eta)
+            ) else None
+            if effective_eta is not None:
+                menu["dishes"] = [
+                    dish for dish in menu["dishes"]
+                    if dish["eta_minutes"] <= effective_eta
+                ]
+            return menu
 
         def add_to_cart(dish_id: str, quantity: int = 1) -> dict[str, Any]:
-            """Add a dish only when the user clearly asks to order it. Backend enforces diet and allergen restrictions."""
+            """Add a dish only when the user clearly asks to order it. Enforces the user's delivery-time limit as well as diet and allergens."""
             trace.append("add_to_cart")
+            if requested_max_eta is not None:
+                dish = c.DISHES.get(dish_id)
+                if dish is None:
+                    raise c.CommerceError("Dish not found")
+                restaurant = c.RESTAURANTS[dish["restaurant_id"]]
+                eta = c.restaurant_eta(restaurant, profile, dish["prep_minutes"])
+                if eta > requested_max_eta:
+                    raise c.CommerceError(
+                        f"This dish is estimated at {eta} minutes, exceeding your requested maximum of {requested_max_eta} minutes. Please choose a faster option."
+                    )
             return c.add_to_cart(token, dish_id=dish_id, quantity=quantity)
 
         def update_cart_item(dish_id: str, quantity: int) -> dict[str, Any]:
@@ -152,9 +196,20 @@ def chat(
             return c.view_cart(token)
 
         def preview_order() -> dict[str, Any]:
-            """Create a short-lived order preview. Show the exact items and total and ask the user for explicit confirmation. Never place an order in this tool call."""
+            """Create a short-lived order preview. Enforce the user's requested delivery-time limit, show exact items and total, and wait for explicit confirmation."""
             nonlocal pending_preview
             trace.append("preview_order")
+            cart = c.view_cart(token)
+            if requested_max_eta is not None:
+                too_slow = [
+                    item for item in cart["items"]
+                    if item["eta_minutes"] > requested_max_eta
+                ]
+                if too_slow:
+                    actual = max(item["eta_minutes"] for item in too_slow)
+                    raise c.CommerceError(
+                        f"Your cart has an item estimated at {actual} minutes, exceeding your requested maximum of {requested_max_eta} minutes. Please change or remove it before checkout."
+                    )
             pending_preview = c.preview_order(token)
             return pending_preview
 
@@ -167,6 +222,8 @@ def chat(
             "Never recommend or add dishes conflicting with the profile. Tool-side checks are authoritative. "
             "Only add items when the user clearly asks to add/order them; ask a concise question if ambiguous. "
             "Respect the user's budget and explain if no matching options exist. "
+            "Preserve any explicit delivery-time maximum from the user's earlier messages. "
+            "Never offer, add, or preview a dish whose dish-level ETA exceeds that maximum. "
             "For checkout, call preview_order, display exact items, quantities and total, then wait for the user to say yes. "
             "The web app handles the explicit yes as a separate authenticated place_order request using the returned preview ID. Never claim an order was placed before that request succeeds. "
             "For totals above INR 2000, require a second distinct explicit approval after the initial yes. "
