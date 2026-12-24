@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const API = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '');
 type Profile = { diet: string; city: string; allergens: string[]; budget: number };
@@ -38,6 +38,8 @@ export default function Home() {
   const [input, setInput] = useState('');
   const [cart, setCart] = useState<Cart | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cartBusy, setCartBusy] = useState(false);
+  const placingOrderRef = useRef(false);
   const [loadingRestaurants, setLoadingRestaurants] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [highValueApproved, setHighValueApproved] = useState(false);
@@ -275,7 +277,22 @@ export default function Home() {
     } finally { setBusy(false); }
   }
 
+  async function changeCartQuantity(item: CartItem, quantity: number) {
+    if (cartBusy || quantity < 0 || quantity > 50) return;
+    setCartBusy(true);
+    setNotice('');
+    try {
+      const updated = await request('/api/cart/items/update', { dish_id: item.dish_id, quantity });
+      setCart(updated);
+      setPreview(null);
+      setHighValueApproved(false);
+      setNotice(quantity === 0 ? `${item.name} removed from your basket` : `${item.name} quantity updated`);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not update basket'); }
+    finally { setCartBusy(false); }
+  }
+
   async function makePreview() {
+    if (cartBusy || busy) return;
     setNotice('');
     try {
       const data = await request('/api/orders/preview', {});
@@ -285,7 +302,8 @@ export default function Home() {
   }
 
   async function placeOrder() {
-    if (!preview?.confirmation_id) return;
+    if (placingOrderRef.current || busy || !preview?.confirmation_id) return;
+    placingOrderRef.current = true;
     if (preview.requires_extra_confirmation && !highValueApproved) { setHighValueApproved(true); return; }
     setBusy(true);
     try {
@@ -297,7 +315,7 @@ export default function Home() {
       setActiveTab('orders');
       setNotice(`Order ${data.order_id} confirmed`);
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Order could not be placed'); }
-    finally { setBusy(false); }
+    finally { placingOrderRef.current = false; setBusy(false); }
   }
 
   const visibleRestaurants = useMemo(() => restaurants.filter(r => r.name.toLowerCase().includes(search.toLowerCase()) || r.cuisine.toLowerCase().includes(search.toLowerCase())), [restaurants, search]);
@@ -359,8 +377,8 @@ export default function Home() {
           </> : activeTab==='genie' ? <section className="genie-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR AI FOOD CONCIERGE</span><h1>Talk cravings.<br /><em>Meet your match.</em></h1><p>Genie searches your city, checks your food preferences and helps you build your cart.</p></div><div className="chat-card"><div className="chat-card-head"><div className="genie-avatar">✳</div><div><b>Genie Assistant</b><small><i /> Connected to Twiggy commerce</small></div><span className="powered-by">GEMINI · LIVE</span></div><div className="chat-messages">{messages.map((m,i)=><div className={`chat-message ${m.role}`} key={i}><div className="chat-face">{m.role==='assistant'?'✳':'S'}</div><div className="chat-message-body"><div className="chat-bubble">{m.text}</div>{m.trace?.length? <div className="trace-list"><span>TOOL ACTIVITY</span>{m.trace.map((t,j)=><b key={t+j}>✓ {t.replaceAll('_',' ')}</b>)}</div>:null}</div></div>)}{busy&&<div className="thinking"><span /><span /><span /> Genie is thinking through the options…</div>}</div><div className="suggested-prompts">{quickPrompts.map(p=><button key={p} onClick={()=>sendMessage(p)} disabled={busy}>{p}</button>)}</div><form className="chat-compose" onSubmit={e=>{e.preventDefault();void sendMessage();}}><input value={input} onChange={e=>setInput(e.target.value)} placeholder="Tell Genie what you're craving…" disabled={busy}/><button disabled={busy||!input.trim()} aria-label="Send message">↗</button></form><div className="chat-footnote">Genie can suggest and prepare your order. You approve every checkout.</div></div></section> : <section className="orders-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR ORDERS</span><h1>Every order,<br /><em>in the loop.</em></h1><p>Track live progress, review your order and cancel while it is still eligible.</p></div>{orders.length===0?<div className="orders-empty"><div>▤</div><b>No orders in this session yet</b><p>Once you place an order, it will appear here with its live status. Orders placed before this tracking view was added are not automatically imported.</p><button onClick={()=>setActiveTab('discover')}>Discover restaurants ↗</button></div>:<div className="orders-list">{orders.map(order=>{const stages=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'];const current=stages.indexOf(order.status);return <article className="tracked-order" key={order.order_id}><div className="tracked-order-head"><div><span className="eyebrow">ORDER CONFIRMED</span><h2>{order.order_id}</h2><small>{order.created_at?new Date(order.created_at).toLocaleString():'Just placed'}</small></div><span className={`status-pill ${order.status==='DELIVERED'?'complete':order.status==='CANCELLED'?'cancelled':''}`}>{order.status.replaceAll('_',' ')}</span></div><div className="order-progress">{stages.map((stage,index)=><div className={`order-stage ${current>=index?'reached':''}`} key={stage}><span>{current>index?'✓':index+1}</span><small>{stage.replaceAll('_',' ')}</small></div>)}</div>{order.status==='CANCELLED'?<p className="order-status-note">This order has been cancelled.</p>:order.status==='DELIVERED'?<p className="order-status-note">Your order has been delivered. Enjoy!</p>:<p className="order-status-note">{order.status==='PLACED'?'Waiting for restaurant acceptance.':order.status==='ACCEPTED'?'The restaurant has accepted your order.':order.status==='PREPARING'?'Your food is being prepared.':'Your order is on its way.'}</p>}<div className="tracked-order-meta"><span>Total <b>{money(order.total ?? order.cart?.total ?? 0)}</b></span><span>ETA <b>{order.eta_minutes ?? order.cart?.eta_minutes ?? '—'} min</b></span><button disabled={trackingBusy} onClick={()=>void refreshOrder(order.order_id)}>↻ Refresh status</button></div>{['PLACED','ACCEPTED'].includes(order.status)&&<button className="cancel-order-btn" disabled={trackingBusy} onClick={()=>void cancelOrder(order.order_id)}>Cancel order</button>}</article>})}</div>}</section>}
         </section>
 
-        <aside className="right-rail"><div className="cart-panel"><div className="cart-title"><div><span className="eyebrow">READY WHEN YOU ARE</span><h2>Your basket <span>{itemCount}</span></h2></div><div className="basket-icon">⌑</div></div>{!cart||cart.empty?<div className="cart-empty"><div>🛍️</div><b>Your basket is open</b><p>Add a dish from a menu or ask Genie to find something delicious.</p><button onClick={()=>setActiveTab('genie')}>Ask Genie ↗</button></div>:<><div className="basket-items">{cart.items.map(item=><div className="basket-item" key={item.dish_id}><div className="basket-thumb">🍽</div><div className="basket-item-copy"><b>{item.name}</b><small>{item.restaurant} · Qty {item.quantity}</small><span>{money(item.unit_price)} each</span></div><strong>{money(item.line_total)}</strong></div>)}</div><div className="basket-summary"><div><span>Item total</span><b>{money(cart.total)}</b></div><div><span>Delivery estimate</span><b>{cart.eta_minutes ?? '—'} min</b></div><div className="basket-total"><span>To pay</span><b>{money(cart.total)}</b></div><button className="checkout-btn" onClick={makePreview}>Review your order <span>↗</span></button></div></>}
-            {preview&&<div className="checkout-preview"><div className="preview-top"><b>Review before checkout</b><button onClick={()=>{setPreview(null);setHighValueApproved(false);}}>×</button></div><p>Order total <strong>{money(preview.cart?.total || cart?.total || 0)}</strong></p><small>Confirmation is time-limited. Please review the basket before placing your order.</small>{preview.requires_extra_confirmation&&<div className="approval-warning">This order is above ₹2,000 and needs a second explicit approval.</div>}{preview.requires_extra_confirmation&&!highValueApproved?<button className="checkout-btn" onClick={()=>setHighValueApproved(true)}>I approve this amount</button>:<button className="checkout-btn" disabled={busy} onClick={placeOrder}>{busy?'Processing…':'Confirm and place order'}</button>}<button className="text-btn" onClick={()=>{setPreview(null);setHighValueApproved(false);}}>Cancel checkout</button></div>}
+        <aside className="right-rail"><div className="cart-panel"><div className="cart-title"><div><span className="eyebrow">READY WHEN YOU ARE</span><h2>Your basket <span>{itemCount}</span></h2></div><div className="basket-icon">⌑</div></div>{!cart||cart.empty?<div className="cart-empty"><div>🛍️</div><b>Your basket is open</b><p>Add a dish from a menu or ask Genie to find something delicious.</p><button onClick={()=>setActiveTab('genie')}>Ask Genie ↗</button></div>:<><div className="basket-items">{cart.items.map(item=><div className="basket-item" key={item.dish_id}><div className="basket-thumb">🍽</div><div className="basket-item-copy"><b>{item.name}</b><small>{item.restaurant}</small><span>{money(item.unit_price)} each</span><div className="basket-quantity"><button type="button" aria-label={`Decrease ${item.name} quantity`} title="Decrease quantity" disabled={cartBusy} onClick={()=>void changeCartQuantity(item, item.quantity - 1)}>−</button><span>{item.quantity}</span><button type="button" aria-label={`Increase ${item.name} quantity`} title="Increase quantity" disabled={cartBusy || item.quantity >= 50} onClick={()=>void changeCartQuantity(item, item.quantity + 1)}>+</button><button type="button" className="basket-remove" disabled={cartBusy} onClick={()=>void changeCartQuantity(item, 0)}>Remove</button></div></div><strong>{money(item.line_total)}</strong></div>)}</div><div className="basket-summary"><div><span>Item total</span><b>{money(cart.total)}</b></div><div><span>Delivery estimate</span><b>{cart.eta_minutes ?? '—'} min</b></div><div className="basket-total"><span>To pay</span><b>{money(cart.total)}</b></div><button className="checkout-btn" disabled={cartBusy || busy} onClick={makePreview}>{cartBusy ? 'Updating basket…' : 'Review your order'} <span>↗</span></button></div></>}
+            {preview&&<div className="checkout-preview"><div className="preview-top"><b>Review before checkout</b><button onClick={()=>{setPreview(null);setHighValueApproved(false);}}>×</button></div><p>Order total <strong>{money(preview.cart?.total || cart?.total || 0)}</strong></p><small>Confirmation is time-limited. Please review the basket before placing your order.</small>{preview.requires_extra_confirmation&&<div className="approval-warning">This order is above ₹2,000 and needs a second explicit approval.</div>}{preview.requires_extra_confirmation&&!highValueApproved?<button className="checkout-btn" disabled={busy} onClick={()=>setHighValueApproved(true)}>I approve this amount</button>:<button className="checkout-btn" disabled={busy} onClick={placeOrder}>{busy?'Processing…':'Confirm and place order'}</button>}<button className="text-btn" onClick={()=>{setPreview(null);setHighValueApproved(false);}}>Cancel checkout</button></div>}
             <div className="safety-note"><span>✦</span><p><b>Your choices stay yours.</b><br />Dietary filters and allergen checks are applied by the commerce backend.</p></div></div><div className="agent-status"><span className="pulse-dot" /> GENIE SYSTEMS <b>ONLINE</b><small>Gemini assistant · Secure commerce API</small></div></aside>
       </div>
       {selectedRestaurant&&<div className="modal-backdrop" role="presentation" onClick={()=>setSelectedRestaurant(null)}><section className="menu-modal" role="dialog" aria-modal="true" aria-label={`${selectedRestaurant.name} menu`} onClick={e=>e.stopPropagation()}><div className="menu-modal-head"><div><span className="eyebrow">RESTAURANT MENU</span><h2>{selectedRestaurant.name}</h2><p>{selectedRestaurant.cuisine} · ★ {selectedRestaurant.rating.toFixed(1)} · {selectedRestaurant.eta_minutes} min</p></div><button onClick={()=>setSelectedRestaurant(null)} aria-label="Close menu">×</button></div>{menuBusy?<div className="loading-state">Loading preference-safe menu…</div>:<div className="dish-list">{dishes.map(d=><article className="dish-row" key={d.id}><div className="dish-emoji">{d.veg_type==='veg'?'🥗':'🍗'}</div><div className="dish-copy"><div className="dish-name">{d.name} <span className={d.veg_type==='veg'?'veg-dot':'nonveg-dot'} /></div><div className="dish-details">★ {d.rating.toFixed(1)} · {d.eta_minutes} min · Spice {d.spice_level}/5</div>{d.allergens?.length?<div className="allergen-tags">Contains: {d.allergens.join(', ')}</div>:<div className="allergen-tags safe">No listed allergens</div>}</div><div className="dish-action"><b>{money(d.price)}</b><button disabled={!selectedRestaurant.is_open} onClick={()=>addDish(d)}>ADD +</button></div></article>)}</div>}</section></div>}
