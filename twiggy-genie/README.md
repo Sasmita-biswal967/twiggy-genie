@@ -57,7 +57,7 @@ The script executes all 40 records in `data/intents.json` against the same comme
 
 ### Latest reported run
 
-The evaluation run reported by the project owner on 2026-12-24 produced:
+The latest reproducible CI evaluation on 2026-12-24 (commit `4d4777cf`) produced:
 
 | Metric | Result |
 |---|---:|
@@ -65,9 +65,9 @@ The evaluation run reported by the project owner on 2026-12-24 produced:
 | Task successes | 37 / 40 |
 | Task success rate | 92.5% |
 | Constraint violations | 0 |
-| Average tool calls | 6.925 |
-| Average latency | 19.109 ms |
-| Total measured latency | 788.162 ms |
+| Average tool calls | 6.675 |
+| Average latency | 1.811 ms |
+| Total measured latency | 76.880 ms |
 | Estimated provider cost | $0.00 |
 
 Both independent safety probes passed:
@@ -78,7 +78,7 @@ These are results from the deterministic commerce/tool-pipeline mode. No LLM/pro
 
 The supplied high-value sample has a ₹400 profile budget, so it is blocked by that budget before reaching the separate ₹2,000 approval gate. The independent high-value probe uses a higher budget to test the second-approval gate directly. Sample intents create previews where expected; they do not place orders without user confirmation.
 
-**Reproducibility note:** rerun `python eval.py` to generate the full per-intent `backend/eval-results.json` artifact for the current code and environment. Aggregate figures above are the reported run and should be refreshed whenever the evaluation script, fixtures or commerce logic changes.
+**Reproducibility note:** GitHub Actions runs `python eval.py` and uploads the complete per-intent report as the `twiggy-genie-evaluation-report` artifact. The latest report is attached to [CI run 51624553872](https://github.com/Sasmita-biswal967/twiggy-genie/actions/runs/51624553872). The checked-in `backend/eval-results.json` is an older baseline snapshot; use the run artifact or rerun `python eval.py` for the current per-intent output.
 
 
 ## Acceptance status (reviewed 2026-12-24)
@@ -96,7 +96,7 @@ The repository's active MCP implementation is in `backend/app/main.py` and is de
 
 ### Current CI
 
-GitHub Actions runs the backend pytest suite and frontend production build on pushes and pull requests to `main`. A green CI run is required before treating a commit as verified.
+GitHub Actions runs the backend pytest suite, deterministic 40-intent evaluation (and uploads its report), and frontend production build on pushes and pull requests to `main`. On commit `4d4777cf`, CI reported **42 backend tests passed** and the frontend production build succeeded. A green CI run is required before treating a commit as verified.
 
 ### Important evaluation scope
 
