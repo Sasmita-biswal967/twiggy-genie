@@ -101,3 +101,50 @@ GitHub Actions runs the backend pytest suite and frontend production build on pu
 ### Important evaluation scope
 
 The M6 report in this README is a previously reported deterministic run. It must be regenerated after changes to commerce, tools, fixtures or evaluation logic. Do not describe it as a Gemini or real MCP-client benchmark.
+
+## MCP client setup and evaluation bearer token
+
+The deployed Streamable HTTP MCP endpoint is:
+
+```text
+https://twiggy-genie-api-bw1z.onrender.com/mcp
+```
+
+Create a fresh isolated test user for every evaluation run. The required contract is `POST /api/eval/token`; the returned opaque token is also the bearer credential for MCP.
+
+### PowerShell
+
+```powershell
+$API = "https://twiggy-genie-api-bw1z.onrender.com"
+$profile = @{
+  diet = "veg"                 # veg | jain | eggetarian | nonveg
+  allergens = @("peanuts")
+  city = "Bengaluru"
+  budget = 500
+} | ConvertTo-Json
+
+$session = Invoke-RestMethod -Method Post -Uri "$API/api/eval/token" -ContentType "application/json" -Body $profile
+$TOKEN = $session.token
+
+# Verify the token and profile
+Invoke-RestMethod -Method Get -Uri "$API/api/profile" -Headers @{ Authorization = "Bearer $TOKEN" }
+```
+
+### curl
+
+```bash
+API="https://twiggy-genie-api-bw1z.onrender.com"
+TOKEN=$(curl -sS -X POST "$API/api/eval/token" \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanuts"],"city":"Bengaluru","budget":500}' | python -c "import json,sys; print(json.load(sys.stdin)['token'])")
+```
+
+### MCP Inspector
+
+1. Select **Streamable HTTP** as the transport.
+2. Enter the MCP endpoint above.
+3. Add the HTTP header `Authorization: Bearer <TOKEN>` using the token returned by the eval-token request.
+4. Connect and inspect the tools. The required tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. `update_cart_item` is also exposed for exact quantity changes.
+5. Call `preview_order` before `place_order`. Use the exact returned confirmation ID; it expires after five minutes and is single-use. For totals above ₹2,000, a separate second approval is required.
+
+Treat the token like a password. Do not commit it, paste it into public issues, or reuse one user's token for another test user.
