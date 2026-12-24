@@ -266,12 +266,12 @@ try:
 
     @mcp.tool()
     def track_order(ctx: Context, order_id: str) -> dict:
-        """Track an order belonging to the authenticated user."""
+        """Track an order belonging to the authenticated user. The time-based simulator advances PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED as estimated delivery time elapses."""
         return c.track_order(mcp_token(ctx), order_id)
 
     @mcp.tool()
     def cancel_order(ctx: Context, order_id: str) -> dict:
-        """Cancel an eligible order belonging to the authenticated user."""
+        """Cancel an order belonging to the authenticated user only while it is PLACED or ACCEPTED."""
         return c.cancel_order(mcp_token(ctx), order_id)
 
     # Keep the MCP app's own /mcp route at the public /mcp path by mounting
