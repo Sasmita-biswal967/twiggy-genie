@@ -88,11 +88,12 @@ def chat(
             raise HTTPException(409, str(exc))
         if previous["status"] == "complete":
             return previous["response"]
-        raise HTTPException(
-            409,
-            "This Idempotency-Key is already processing or has an uncertain outcome. "
-            "Check the cart before submitting a new request with a new key.",
-        )
+        if not previous.get("_created", False):
+            raise HTTPException(
+                409,
+                "This Idempotency-Key is already processing or has an uncertain outcome. "
+                "Check the cart before submitting a new request with a new key.",
+            )
 
     api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     if not api_key:
