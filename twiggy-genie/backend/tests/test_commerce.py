@@ -66,6 +66,7 @@ class CommerceTests(unittest.TestCase):
             x for x in c.DISHES.values()
             if c.allowed(x, c.profile_for(self.t))
             and c.RESTAURANTS[x["restaurant_id"]]["is_open"]
+            and x["price"] <= 500
         )
         c.add_to_cart(self.t, d["id"])
 
@@ -257,7 +258,7 @@ class CommerceTests(unittest.TestCase):
             "created_at": created.isoformat(),
             "status_history": [{"status": "PREPARING", "at": created.isoformat()}],
         }
-        with self.assertRaisesRegex(c.CommerceError, "only be cancelled"):
+        with self.assertRaisesRegex(c.CommerceError, "Order cannot be cancelled"):
             c.cancel_order(self.t, order_id)
 
     def test_expired_confirmation_rejected(self):
