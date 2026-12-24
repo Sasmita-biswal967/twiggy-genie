@@ -117,6 +117,8 @@ def update_profile(payload: ProfileUpdate, authorization: str | None = Header(de
     changes = payload.model_dump(exclude_unset=True)
     if not changes:
         raise HTTPException(422, "Provide at least one profile field to update")
+    if any(key in changes and changes[key] is None for key in ("diet", "allergens", "city", "budget")):
+        raise HTTPException(422, "Diet, allergens, city and budget cannot be null")
     if "diet" in changes and changes["diet"] not in {"veg", "jain", "eggetarian", "nonveg"}:
         raise HTTPException(422, "Unsupported diet")
     if "allergens" in changes:
