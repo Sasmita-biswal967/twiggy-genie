@@ -37,3 +37,14 @@
 :root[data-theme="dark"] .empty-state,:root[data-theme="dark"] .loading-state{background:#19231c;color:#aab7a8;border-color:var(--line)}
 :root[data-theme="dark"] .toast{background:#e4eee2;color:#1a281d}:root[data-theme="dark"] .secure-pill{color:#aab8a9}
 @media(max-width:560px){.theme-toggle{padding:8px 10px;font-size:9px}.app-theme-toggle>span:last-child{display:none}}
+
+/* Authentication usability controls */
+.password-field{position:relative;display:flex;align-items:center;width:100%}
+.profile-card .password-field input{width:100%;padding-right:72px}
+.password-visibility{position:absolute;right:9px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--green);font-size:10px;font-weight:800;padding:7px 8px;border-radius:6px;cursor:pointer}
+.password-visibility:hover{background:var(--mint)}
+.password-visibility:focus-visible,.resend-link:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+.resend-link{display:block;width:100%;border:0;background:transparent;color:var(--green);font-size:10px;font-weight:750;padding:12px 8px 2px;cursor:pointer}
+.resend-link:disabled{opacity:.45;cursor:not-allowed}
+:root[data-theme="dark"] .password-visibility{color:#a8d9ae}
+:root[data-theme="dark"] .resend-link{color:#a8d9ae}
