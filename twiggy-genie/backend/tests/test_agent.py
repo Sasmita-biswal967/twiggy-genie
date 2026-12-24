@@ -75,6 +75,15 @@ class AgentTests(unittest.TestCase):
         )
         self.assertEqual(_requested_max_eta(body), 25)
 
+    def test_user_can_explicitly_revise_delivery_eta(self):
+        body = Chat(
+            message="Actually, 45 minutes is acceptable.",
+            history=[
+                {"role": "user", "content": "I need delivery in 30 minutes."},
+            ],
+        )
+        self.assertEqual(_requested_max_eta(body), 45)
+
     def test_requested_delivery_eta_is_none_when_not_specified(self):
         body = Chat(message="Add one Kadai Paneer combo.")
         self.assertIsNone(_requested_max_eta(body))
