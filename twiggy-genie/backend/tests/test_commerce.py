@@ -146,7 +146,7 @@ class CommerceTests(unittest.TestCase):
 
         result = c.cancel_order(self.t, order_id)
 
-        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["status"], "CANCELLED")
 
     def test_repeated_cancellation_blocked(self):
         order_id = "TG-MOCK1234"
