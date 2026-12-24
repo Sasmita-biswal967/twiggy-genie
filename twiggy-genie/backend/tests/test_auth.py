@@ -48,6 +48,35 @@ class AuthApiTests(unittest.TestCase):
         self.assertFalse(body["user"]["email_verified"])
         return body
 
+    def test_eval_token_returns_fresh_profile_bound_bearer(self):
+        payload = {
+            "diet": "jain",
+            "allergens": ["peanuts"],
+            "city": "Hyderabad",
+            "budget": 500,
+        }
+        first = self.client.post("/api/eval/token", json=payload)
+        second = self.client.post("/api/eval/token", json=payload)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(second.status_code, 200, second.text)
+        token_a = first.json()["token"]
+        token_b = second.json()["token"]
+        self.assertNotEqual(token_a, token_b)
+        profile = self.client.get(
+            "/api/profile", headers={"Authorization": f"Bearer {token_a}"}
+        )
+        self.assertEqual(profile.status_code, 200, profile.text)
+        self.assertEqual(profile.json()["diet"], "jain")
+        self.assertEqual(profile.json()["allergens"], ["peanuts"])
+        self.assertEqual(profile.json()["city"], "Hyderabad")
+        self.assertEqual(profile.json()["budget"], 500)
+
+    def test_eval_token_rejects_unsupported_diet(self):
+        response = self.client.post("/api/eval/token", json={
+            "diet": "pescatarian", "allergens": [], "city": "Bengaluru", "budget": 500
+        })
+        self.assertEqual(response.status_code, 422)
+
     def test_registration_signs_user_in_without_email_verification(self):
         response = self.client.post("/api/auth/register", json={
             "full_name": "Test User",
