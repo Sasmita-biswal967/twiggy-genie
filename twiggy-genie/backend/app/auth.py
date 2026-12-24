@@ -1,7 +1,7 @@
 """Email/password and Google OAuth authentication for Twiggy Genie.
 
-Email verification and password reset use short-lived, single-use tokens delivered
-through the Resend HTTPS API. Google sign-in uses the OAuth 2.0 authorization-code flow.
+Email verification is temporarily disabled. Password reset still uses short-lived,
+single-use tokens delivered through the Resend HTTPS API.
 """
 from __future__ import annotations
 
@@ -315,19 +315,15 @@ def _register(body: RegisterBody) -> dict:
         "profile_token": token, "google_sub": None, "email_verified": False,
     }
     _save_user(user)
-    try:
-        sent = _deliver_action(email, "verify_email")
-    except HTTPException:
-        return {"message": "Account created. Email verification is pending; configure email delivery and request a new link.", "verification_required": True}
-    return {"message": "Account created. Check your email to verify it.", "verification_required": True, **sent}
+    # Email verification is intentionally bypassed for the current launch phase.
+    return {"message": "Account created. You are now signed in.", **_session(user)}
 
 
 def _login(body: PasswordLogin) -> dict:
     user = _get_user(_email(str(body.email)))
     if not user or not _password_ok(body.password, user.get("password_hash")):
         raise HTTPException(401, "Invalid email or password.")
-    if not user["email_verified"]:
-        raise HTTPException(403, "Please verify your email before signing in.")
+    # Email verification is temporarily disabled; password authentication remains required.
     return _session(user)
 
 
@@ -456,4 +452,4 @@ def google_callback(code: str | None = None, state: str | None = None, error: st
 
 @router.get("/health")
 def auth_health():
-    return {"status": "ok", "methods": ["google", "email_password"], "email_verification": True}
+    return {"status": "ok", "methods": ["google", "email_password"], "email_verification": False}
