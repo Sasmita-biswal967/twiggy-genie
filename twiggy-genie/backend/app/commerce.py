@@ -257,9 +257,9 @@ def search_restaurants(token: str, cuisine: str | None = None, veg_only: bool = 
         menu = [d for d in DISHES.values() if d["restaurant_id"] == r["id"]
                 and allowed(d, p) and (not veg_only or d["veg_type"] == "veg")
                 and (min_spice_level is None or d.get("spice_level", 1) >= min_spice_level)]
+        if max_price is not None:
+            menu = [d for d in menu if d["price"] <= max_price]
         if not menu:
-            continue
-        if max_price is not None and min(d["price"] for d in menu) > max_price:
             continue
         eta = min(restaurant_eta(r, p, d["prep_minutes"]) for d in menu)
         if max_eta is not None and eta > max_eta:
