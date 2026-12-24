@@ -13,7 +13,7 @@ class AuthApiTests(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {
             "APP_ENV": "development",
-            "OTP_DEV_RETURN_CODE": "true",
+            "AUTH_DEV_RETURN_TOKEN": "true",
         })
         self.env.start()
         self.db = patch.object(c, "_db_url", return_value=None)
@@ -23,7 +23,8 @@ class AuthApiTests(unittest.TestCase):
         c.TOKENS.clear()
         c.CARTS.clear()
         auth._LOCAL_USERS.clear()
-        auth._LOCAL_OTPS.clear()
+        auth._LOCAL_ACTIONS.clear()
+        auth._GOOGLE_STATES.clear()
         self.client = TestClient(app)
 
     def tearDown(self):
@@ -35,7 +36,6 @@ class AuthApiTests(unittest.TestCase):
         response = self.client.post("/api/auth/register", json={
             "full_name": "Test User",
             "email": "test@example.com",
-            "phone": "+919876543210",
             "password": "correct-horse-battery",
             "diet": "veg",
             "city": "Bengaluru",
@@ -45,20 +45,15 @@ class AuthApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertTrue(body["verification_required"])
-        self.assertEqual(len(body["dev_otp"]), 6)
-        verify = self.client.post("/api/auth/otp/verify", json={
-            "phone": "+919876543210",
-            "otp": body["dev_otp"],
-            "purpose": "verify_phone",
-        })
+        self.assertTrue(body["dev_token"])
+        verify = self.client.post("/api/auth/email/verify", json={"token": body["dev_token"]})
         self.assertEqual(verify.status_code, 200, verify.text)
         return verify.json()
 
-    def test_registration_requires_phone_verification(self):
+    def test_registration_requires_email_verification(self):
         response = self.client.post("/api/auth/register", json={
             "full_name": "Test User",
             "email": "test@example.com",
-            "phone": "+919876543210",
             "password": "correct-horse-battery",
         })
         self.assertEqual(response.status_code, 200)
@@ -67,48 +62,59 @@ class AuthApiTests(unittest.TestCase):
         })
         self.assertEqual(login.status_code, 403)
 
-    def test_email_password_login_after_phone_verification(self):
+    def test_email_password_login_after_verification(self):
         self._register_and_verify()
         response = self.client.post("/api/auth/login", json={
             "email": "TEST@example.com", "password": "correct-horse-battery"
         })
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn("token", response.json())
+        self.assertTrue(response.json()["user"]["email_verified"])
 
-    def test_phone_otp_login(self):
+    def test_password_reset_token_is_single_use(self):
         self._register_and_verify()
-        sent = self.client.post("/api/auth/otp/send", json={
-            "phone": "+919876543210", "purpose": "login"
+        sent = self.client.post("/api/auth/password/forgot", json={"email": "test@example.com"})
+        self.assertEqual(sent.status_code, 200)
+        # The development-only token is returned by the internal delivery helper.
+        reset = auth._deliver_action("test@example.com", "reset_password")
+        response = self.client.post("/api/auth/password/reset", json={
+            "token": reset["dev_token"], "password": "a-new-secure-password"
         })
-        self.assertEqual(sent.status_code, 200, sent.text)
-        verified = self.client.post("/api/auth/otp/verify", json={
-            "phone": "+919876543210",
-            "otp": sent.json()["dev_otp"],
-            "purpose": "login",
+        self.assertEqual(response.status_code, 200, response.text)
+        again = self.client.post("/api/auth/password/reset", json={
+            "token": reset["dev_token"], "password": "another-secure-password"
         })
-        self.assertEqual(verified.status_code, 200, verified.text)
-        self.assertIn("token", verified.json())
+        self.assertEqual(again.status_code, 400)
+        login = self.client.post("/api/auth/login", json={
+            "email": "test@example.com", "password": "a-new-secure-password"
+        })
+        self.assertEqual(login.status_code, 200, login.text)
 
     def test_profile_update_keeps_bearer_auth(self):
         session = self._register_and_verify()
-        response = self.client.patch("/api/profile",
+        response = self.client.patch(
+            "/api/profile",
             headers={"Authorization": "Bearer " + session["token"]},
-            json={"city": "Mumbai", "budget": 900})
+            json={"city": "Mumbai", "budget": 900},
+        )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["city"], "Mumbai")
         self.assertEqual(response.json()["budget"], 900)
 
-    def test_invalid_otp_is_rejected(self):
-        self.client.post("/api/auth/register", json={
-            "full_name": "Test User",
-            "email": "test@example.com",
-            "phone": "+919876543210",
-            "password": "correct-horse-battery",
-        })
-        response = self.client.post("/api/auth/otp/verify", json={
-            "phone": "+919876543210", "otp": "000000", "purpose": "verify_phone"
-        })
+    def test_invalid_email_token_is_rejected(self):
+        response = self.client.post("/api/auth/email/verify", json={"token": "x" * 32})
         self.assertEqual(response.status_code, 400)
+
+    def test_google_signin_requires_configuration(self):
+        with patch.dict(os.environ, {}, clear=True):
+            response = self.client.get("/api/auth/google/start")
+        self.assertEqual(response.status_code, 503)
+
+    def test_phone_otp_routes_are_removed(self):
+        response = self.client.post("/api/auth/otp/send", json={
+            "phone": "+919876543210", "purpose": "login"
+        })
+        self.assertEqual(response.status_code, 404)
 
 
 if __name__ == "__main__":
