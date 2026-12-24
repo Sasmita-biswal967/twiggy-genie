@@ -66,6 +66,11 @@ class Add(BaseModel):
     quantity: int = Field(default=1, ge=1, le=50)
 
 
+class CartItemUpdate(BaseModel):
+    dish_id: str
+    quantity: int = Field(ge=0, le=50)
+
+
 class Place(BaseModel):
     confirmation_id: str
     high_value_approval: bool = False
@@ -144,6 +149,14 @@ def menu(restaurant_id: str, authorization: str | None = Header(default=None)):
 def add(item: Add, authorization: str | None = Header(default=None)):
     try:
         return c.add_to_cart(auth(authorization), item.dish_id, item.quantity)
+    except c.CommerceError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/cart/items/update")
+def update_cart_item(body: CartItemUpdate, authorization: str | None = Header(default=None)):
+    try:
+        return c.set_cart_item_quantity(auth(authorization), body.dish_id, body.quantity)
     except c.CommerceError as exc:
         raise HTTPException(400, str(exc))
 
