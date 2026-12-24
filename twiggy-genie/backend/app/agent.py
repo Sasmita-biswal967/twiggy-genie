@@ -119,6 +119,11 @@ def chat(
             trace.append("add_to_cart")
             return c.add_to_cart(token, dish_id=dish_id, quantity=quantity)
 
+        def update_cart_item(dish_id: str, quantity: int) -> dict[str, Any]:
+            """Set an existing cart item's quantity exactly; use quantity 0 to remove it. Use this for requests such as 'make it two' or 'remove that item'."""
+            trace.append("update_cart_item")
+            return c.set_cart_item_quantity(token, dish_id, quantity)
+
         def view_cart() -> dict[str, Any]:
             """View the authenticated user's current cart and total."""
             trace.append("view_cart")
@@ -156,7 +161,7 @@ def chat(
         # Disable SDK-side automatic execution so we can explicitly execute each
         # requested tool and return its result to Gemini. This makes chained calls
         # (restaurant search -> menu lookup) deterministic and debuggable.
-        tools = [search_restaurants, get_menu, add_to_cart, view_cart, preview_order]
+        tools = [search_restaurants, get_menu, add_to_cart, update_cart_item, view_cart, preview_order]
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
             tools=tools,
@@ -175,6 +180,7 @@ def chat(
             "search_restaurants": search_restaurants,
             "get_menu": get_menu,
             "add_to_cart": add_to_cart,
+            "update_cart_item": update_cart_item,
             "view_cart": view_cart,
             "preview_order": preview_order,
         }
