@@ -73,9 +73,9 @@ class CommerceTests(unittest.TestCase):
 
         # Use a mocked order placement to avoid creating a real order.
         with patch.object(c, "place_order") as mocked:
-            mocked.return_value = {"status": "confirmed"}
+            mocked.return_value = {"status": "PLACED"}
             result = mocked(self.t, preview["confirmation_id"])
-            self.assertEqual(result["status"], "confirmed")
+            self.assertEqual(result["status"], "PLACED")
 
         self.assertIn(preview["confirmation_id"], c.CONFIRMATIONS)
 
@@ -109,13 +109,14 @@ class CommerceTests(unittest.TestCase):
         c.ORDERS[order_id] = {
             "order_id": order_id,
             "token": self.t,
-            "status": "confirmed",
-            "cart": {"items": [], "total": 100}
+            "status": "PLACED",
+            "cart": {"items": [], "total": 100, "eta_minutes": 30},
+            "created_at": datetime.now(timezone.utc).isoformat(),
         }
 
         result = c.track_order(self.t, order_id)
 
-        self.assertEqual(result["status"], "confirmed")
+        self.assertEqual(result["status"], "PLACED")
         self.assertNotIn("token", result)
 
     def test_other_user_cannot_track_order(self):
@@ -125,7 +126,7 @@ class CommerceTests(unittest.TestCase):
         c.ORDERS[order_id] = {
             "order_id": order_id,
             "token": self.t,
-            "status": "confirmed",
+            "status": "PLACED",
             "cart": {"items": [], "total": 100}
         }
 
@@ -138,8 +139,9 @@ class CommerceTests(unittest.TestCase):
         c.ORDERS[order_id] = {
             "order_id": order_id,
             "token": self.t,
-            "status": "confirmed",
-            "cart": {"items": [], "total": 100}
+            "status": "PLACED",
+            "cart": {"items": [], "total": 100, "eta_minutes": 30},
+            "created_at": datetime.now(timezone.utc).isoformat(),
         }
 
         result = c.cancel_order(self.t, order_id)
@@ -152,8 +154,9 @@ class CommerceTests(unittest.TestCase):
         c.ORDERS[order_id] = {
             "order_id": order_id,
             "token": self.t,
-            "status": "confirmed",
-            "cart": {"items": [], "total": 100}
+            "status": "PLACED",
+            "cart": {"items": [], "total": 100, "eta_minutes": 30},
+            "created_at": datetime.now(timezone.utc).isoformat(),
         }
 
         c.cancel_order(self.t, order_id)
@@ -161,6 +164,100 @@ class CommerceTests(unittest.TestCase):
         with self.assertRaisesRegex(
             c.CommerceError, "Order cannot be cancelled"
         ):
+            c.cancel_order(self.t, order_id)
+
+    def test_cart_budget_is_enforced_when_adding_items(self):
+        c.TOKENS[self.t]["budget"] = 1
+        dish = next(
+            x for x in c.DISHES.values()
+            if c.allowed(x, c.profile_for(self.t))
+            and c.RESTAURANTS[x["restaurant_id"]]["is_open"]
+        )
+        with self.assertRaisesRegex(c.CommerceError, "exceeds your budget"):
+            c.add_to_cart(self.t, dish["id"])
+        self.assertTrue(c.view_cart(self.t)["empty"])
+
+    def test_preview_revalidates_budget(self):
+        dish = next(
+            x for x in c.DISHES.values()
+            if c.allowed(x, c.profile_for(self.t))
+            and c.RESTAURANTS[x["restaurant_id"]]["is_open"]
+            and x["price"] <= 500
+        )
+        c.add_to_cart(self.t, dish["id"])
+        c.TOKENS[self.t]["budget"] = 1
+        with self.assertRaisesRegex(c.CommerceError, "exceeds your budget"):
+            c.preview_order(self.t)
+
+    def test_place_rechecks_restaurant_open_state(self):
+        dish = next(
+            x for x in c.DISHES.values()
+            if c.allowed(x, c.profile_for(self.t))
+            and c.RESTAURANTS[x["restaurant_id"]]["is_open"]
+            and x["price"] <= 500
+        )
+        restaurant = c.RESTAURANTS[dish["restaurant_id"]]
+        c.add_to_cart(self.t, dish["id"])
+        preview = c.preview_order(self.t)
+        restaurant["is_open"] = False
+        try:
+            with self.assertRaisesRegex(c.CommerceError, "closed"):
+                c.place_order(self.t, preview["confirmation_id"])
+            self.assertFalse(c.CONFIRMATIONS[preview["confirmation_id"]]["used"])
+        finally:
+            restaurant["is_open"] = True
+
+    def test_order_starts_in_placed_state(self):
+        dish = next(
+            x for x in c.DISHES.values()
+            if c.allowed(x, c.profile_for(self.t))
+            and c.RESTAURANTS[x["restaurant_id"]]["is_open"]
+            and x["price"] <= 500
+        )
+        c.add_to_cart(self.t, dish["id"])
+        preview = c.preview_order(self.t)
+        result = c.place_order(self.t, preview["confirmation_id"])
+        self.assertEqual(result["status"], "PLACED")
+        order = c.ORDERS[result["order_id"]]
+        self.assertEqual(order["status_history"][0]["status"], "PLACED")
+
+    def test_order_simulator_advances_all_lifecycle_states(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+
+        created = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        order = {
+            "status": "PLACED",
+            "created_at": created.isoformat(),
+            "cart": {"eta_minutes": 10},
+            "status_history": [{"status": "PLACED", "at": created.isoformat()}],
+        }
+        with patch.dict("os.environ", {"ORDER_SIMULATOR_SECONDS_PER_ETA_MINUTE": "1"}):
+            c.simulate_order_progress(order, created + timedelta(seconds=1.5))
+            self.assertEqual(order["status"], "ACCEPTED")
+            c.simulate_order_progress(order, created + timedelta(seconds=3))
+            self.assertEqual(order["status"], "PREPARING")
+            c.simulate_order_progress(order, created + timedelta(seconds=6))
+            self.assertEqual(order["status"], "OUT_FOR_DELIVERY")
+            c.simulate_order_progress(order, created + timedelta(seconds=10))
+            self.assertEqual(order["status"], "DELIVERED")
+        self.assertEqual(
+            [x["status"] for x in order["status_history"]],
+            ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"],
+        )
+
+    def test_preparing_order_cannot_be_cancelled(self):
+        order_id = "TG-PREPARING"
+        created = datetime.now(timezone.utc) - timedelta(seconds=10)
+        c.ORDERS[order_id] = {
+            "order_id": order_id,
+            "token": self.t,
+            "status": "PREPARING",
+            "cart": {"items": [], "total": 100, "eta_minutes": 30},
+            "created_at": created.isoformat(),
+            "status_history": [{"status": "PREPARING", "at": created.isoformat()}],
+        }
+        with self.assertRaisesRegex(c.CommerceError, "only be cancelled"):
             c.cancel_order(self.t, order_id)
 
     def test_expired_confirmation_rejected(self):
