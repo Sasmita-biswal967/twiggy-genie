@@ -17,6 +17,13 @@ const money = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency',
 
 export default function Home() {
   const [token, setToken] = useState('');
+  const [authMode, setAuthMode] = useState<'register' | 'login' | 'otp' | 'verify'>('register');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [otp, setOtp] = useState('');
+  const [devOtp, setDevOtp] = useState('');
   const [profile, setProfile] = useState<Profile>({ diet: 'veg', city: 'Bengaluru', allergens: [], budget: 500 });
   const [allergenInput, setAllergenInput] = useState('');
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
@@ -64,6 +71,67 @@ export default function Home() {
   }, [request, selectedCuisine, token]);
 
   useEffect(() => { if (token) { void refreshCart(); void loadRestaurants(); } }, [token, refreshCart, loadRestaurants]);
+
+  function acceptSession(data: any) {
+    setToken(data.token);
+    if (data.profile) setProfile(p => ({
+      ...p,
+      diet: data.profile.diet || p.diet,
+      city: data.profile.city || p.city,
+      allergens: data.profile.allergens || p.allergens,
+      budget: data.profile.budget || p.budget,
+    }));
+    setNotice('');
+  }
+
+  async function registerAccount(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const allergens = allergenInput.split(',').map(x => x.trim()).filter(Boolean);
+      const data = await request('/api/auth/register', {
+        full_name: fullName, email, phone, password, ...profile, allergens,
+      });
+      setDevOtp(data.dev_otp || '');
+      setAuthMode('verify');
+      setNotice(data.message || 'Enter the OTP sent to your phone.');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Registration failed'); }
+    finally { setBusy(false); }
+  }
+
+  async function passwordLogin(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const data = await request('/api/auth/login', { email, password });
+      acceptSession(data);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Login failed'); }
+    finally { setBusy(false); }
+  }
+
+  async function requestOtp(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const data = await request('/api/auth/otp/send', { phone, purpose: 'login' });
+      setDevOtp(data.dev_otp || '');
+      setAuthMode('otp');
+      setNotice(data.message || 'If the number is eligible, an OTP has been sent.');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not send OTP'); }
+    finally { setBusy(false); }
+  }
+
+  async function verifyOtp(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const purpose = authMode === 'verify' ? 'verify_phone' : 'login';
+      const data = await request('/api/auth/otp/verify', { phone, otp, purpose });
+      acceptSession(data);
+      setDevOtp('');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'OTP verification failed'); }
+    finally { setBusy(false); }
+  }
 
   async function createProfile(event: FormEvent) {
     event.preventDefault();
@@ -147,11 +215,33 @@ export default function Home() {
       <nav className="topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><span className="top-note">A little smarter. A lot more delicious.</span></nav>
       <section className="welcome-layout">
         <div className="welcome-copy"><span className="eyebrow"><i /> YOUR AI FOOD COMPANION</span><h1>Good food.<br /><em>Good mood.</em><br />Genie knows.</h1><p>Discover local favourites, get thoughtful recommendations and order with your preferences in control.</p><div className="welcome-points"><span>✦ Preference-aware picks</span><span>✦ Allergen-conscious menus</span><span>✦ You stay in control</span></div><div className="food-orbit"><div className="orbit-ring" /><div className="orbit-plate">🥘</div><span className="orbit-tag tag-one">Fresh picks</span><span className="orbit-tag tag-two">Made for you</span><span className="orbit-star">✦</span></div></div>
-        <form className="profile-card" onSubmit={createProfile}><div className="card-kicker">LET’S GET PERSONAL <span>01 / 01</span></div><h2>Set your table.</h2><p>Tell Genie a little about what works for you.</p>
-          <label>How do you eat?</label><div className="diet-options">{[{value:'veg',label:'Veg',icon:'🥬'},{value:'jain',label:'Jain',icon:'🌿'},{value:'eggetarian',label:'Egg',icon:'🥚'},{value:'nonveg',label:'Non-veg',icon:'🍗'}].map(x=><button type="button" key={x.value} className={profile.diet===x.value?'selected':''} onClick={()=>setProfile(p=>({...p,diet:x.value}))}><span>{x.icon}</span>{x.label}</button>)}</div>
-          <div className="form-grid"><div><label htmlFor="city">Your city</label><select id="city" value={profile.city} onChange={e=>setProfile(p=>({...p,city:e.target.value}))}>{['Bengaluru','Mumbai','Delhi','Hyderabad','Chennai','Pune'].map(x=><option key={x}>{x}</option>)}</select></div><div><label htmlFor="budget">Budget per order</label><div className="input-prefix"><span>₹</span><input id="budget" type="number" min="1" max="100000" value={profile.budget} onChange={e=>setProfile(p=>({...p,budget:Number(e.target.value)}))} required /></div></div></div>
-          <label htmlFor="allergens">Avoid ingredients <small>optional · comma separated</small></label><input id="allergens" value={allergenInput} onChange={e=>setAllergenInput(e.target.value)} placeholder="e.g. peanuts, dairy" />
-          <button className="primary-btn profile-submit" type="submit" disabled={busy}>{busy?'Preparing your table…':'Explore food near me'} <span>↗</span></button><div className="privacy-note">⌑ Your dietary preferences are used to filter your menu.</div>
+        <form className="profile-card" onSubmit={authMode==='register'?registerAccount:authMode==='login'?passwordLogin:authMode==='otp'?requestOtp:verifyOtp}>
+          <div className="card-kicker">YOUR ACCOUNT <span>SECURE SIGN-IN</span></div>
+          <h2>{authMode==='register'?'Set your table.':authMode==='login'?'Welcome back.':authMode==='otp'?'Sign in with OTP.':'Verify your phone.'}</h2>
+          <p>{authMode==='register'?'Create an account and save your food preferences.':authMode==='login'?'Sign in with your email and password.':authMode==='otp'?'We’ll send a one-time code to your phone.':'Enter the one-time code sent to your phone.'}</p>
+          {authMode==='register' ? <>
+            <label htmlFor="fullName">Full name</label><input id="fullName" value={fullName} onChange={e=>setFullName(e.target.value)} required maxLength={100} />
+            <label htmlFor="email">Email</label><input id="email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required />
+            <label htmlFor="phone">Phone number</label><input id="phone" type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="+919876543210" required />
+            <label htmlFor="password">Password <small>minimum 10 characters</small></label><input id="password" type="password" value={password} onChange={e=>setPassword(e.target.value)} minLength={10} required />
+            <label>How do you eat?</label><div className="diet-options">{[{value:'veg',label:'Veg',icon:'🥬'},{value:'jain',label:'Jain',icon:'🌿'},{value:'eggetarian',label:'Egg',icon:'🥚'},{value:'nonveg',label:'Non-veg',icon:'🍗'}].map(x=><button type="button" key={x.value} className={profile.diet===x.value?'selected':''} onClick={()=>setProfile(p=>({...p,diet:x.value}))}><span>{x.icon}</span>{x.label}</button>)}</div>
+            <div className="form-grid"><div><label htmlFor="city">Your city</label><select id="city" value={profile.city} onChange={e=>setProfile(p=>({...p,city:e.target.value}))}>{['Bengaluru','Mumbai','Delhi','Hyderabad','Chennai','Pune'].map(x=><option key={x}>{x}</option>)}</select></div><div><label htmlFor="budget">Budget per order</label><div className="input-prefix"><span>₹</span><input id="budget" type="number" min="1" max="100000" value={profile.budget} onChange={e=>setProfile(p=>({...p,budget:Number(e.target.value)}))} required /></div></div></div>
+            <label htmlFor="allergens">Avoid ingredients <small>optional · comma separated</small></label><input id="allergens" value={allergenInput} onChange={e=>setAllergenInput(e.target.value)} placeholder="e.g. peanuts, dairy" />
+          </> : authMode==='login' ? <>
+            <label htmlFor="email">Email</label><input id="email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required />
+            <label htmlFor="password">Password</label><input id="password" type="password" value={password} onChange={e=>setPassword(e.target.value)} required />
+          </> : <>
+            <label htmlFor="phone">Phone number</label><input id="phone" type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="+919876543210" required />
+            {authMode==='verify' || authMode==='otp' ? <><label htmlFor="otp">One-time password</label><input id="otp" inputMode="numeric" autoComplete="one-time-code" value={otp} onChange={e=>setOtp(e.target.value)} placeholder="Enter OTP" required />{devOtp&&<small>Development OTP: {devOtp}</small>}</> : null}
+          </>}
+          <button className="primary-btn profile-submit" type="submit" disabled={busy}>{busy?'Please wait…':authMode==='register'?'Create account':authMode==='login'?'Sign in':authMode==='otp'?'Send OTP':'Verify phone'} <span>↗</span></button>
+          <div className="privacy-note">{notice || 'Your account and food preferences stay linked to your profile.'}</div>
+          <div className="privacy-note">
+            {authMode!=='register'&&<button type="button" onClick={()=>{setAuthMode('register');setNotice('');}}>Create account</button>}
+            {authMode!=='login'&&<button type="button" onClick={()=>{setAuthMode('login');setNotice('');}}>Email login</button>}
+            {authMode!=='otp'&&<button type="button" onClick={()=>{setAuthMode('otp');setNotice('');}}>Phone OTP login</button>}
+            {(authMode==='otp'||authMode==='verify')&&<button type="button" onClick={()=>{setAuthMode('register');setNotice('');}}>Back</button>}
+          </div>
         </form>
       </section><footer className="landing-footer"><span>TWIGGY GENIE © 2026</span><span>Thoughtful ordering, powered by AI.</span></footer>
       {notice && <div className="toast">{notice}</div>}
@@ -160,7 +250,7 @@ export default function Home() {
 
   return (
     <main className="app-page">
-      <header className="app-topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><div className="delivery-location"><span className="location-pin">⌖</span><div><small>DELIVERING IN</small><b>{profile.city}</b></div></div><div className="top-actions"><span className="secure-pill"><i /> Profile protected</span><button className="avatar-button" onClick={()=>{setToken('');setCart(null);setPreview(null);}}>S</button></div></header>
+      <header className="app-topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><div className="delivery-location"><span className="location-pin">⌖</span><div><small>DELIVERING IN</small><b>{profile.city}</b></div></div><div className="top-actions"><span className="secure-pill"><i /> Profile protected</span><button className="avatar-button" onClick={()=>{setToken('');setCart(null);setPreview(null);setAuthMode('login');}}>S</button></div></header>
       <div className="app-shell">
         <aside className="left-rail"><div className="rail-label">YOUR SPACE</div><button className={activeTab==='discover'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('discover')}><span>⌂</span> Discover</button><button className={activeTab==='genie'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('genie')}><span>✳</span> Ask Genie</button><div className="rail-divider" /><div className="rail-label">YOUR PREFERENCES</div><div className="preference-card"><span className="preference-icon">♧</span><div><b>{profile.diet}</b><small>Diet preference</small></div><span className="preference-check">✓</span></div><div className="preference-card"><span className="preference-icon">₹</span><div><b>{money(profile.budget)}</b><small>Order budget</small></div></div><div className="preference-card"><span className="preference-icon">⌖</span><div><b>{profile.city}</b><small>Delivery city</small></div></div><div className="rail-tip"><span>✦ GENIE TIP</span><p>Tell Genie your mood, budget or craving. It’ll find a match.</p><button onClick={()=>sendMessage('Recommend a highly rated meal within my budget.')}>Find my next meal ↗</button></div></aside>
 
