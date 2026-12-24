@@ -28,14 +28,24 @@ def _fallback(token: str, message: str, profile: dict[str, Any]) -> dict[str, An
         return {"reply": c.view_cart(token), "tool_trace": ["view_cart"], "agent_mode": "fallback"}
     if any(x in low for x in ("order", "checkout", "place it", "confirm")) and not c.view_cart(token)["empty"]:
         preview = c.preview_order(token)
+        cart = preview["cart"]
+        lines = ["Here is your order preview:"]
+        lines.extend(
+            f"- {item['quantity']} × {item['name']} — ₹{item['line_total']}"
+            for item in cart["items"]
+        )
+        lines.append(f"Total: ₹{cart['total']} · Estimated delivery: {cart['eta_minutes']} min")
+        if preview["requires_extra_confirmation"]:
+            lines.append("Because this total is above ₹2,000, I will ask for one additional approval.")
+        lines.append("Reply yes to place this order, or no to keep your basket unchanged.")
         return {
-            "reply": preview,
+            "reply": "\\n".join(lines),
             "tool_trace": ["view_cart", "preview_order"],
             "requires_confirmation": True,
             "pending_confirmation": {
                 "confirmation_id": preview["confirmation_id"],
                 "requires_extra_confirmation": preview["requires_extra_confirmation"],
-                "cart": preview["cart"],
+                "cart": cart,
             },
             "agent_mode": "fallback",
         }
