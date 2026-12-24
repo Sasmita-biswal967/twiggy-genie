@@ -75,14 +75,13 @@ class AuthApiTests(unittest.TestCase):
         self._register_and_verify()
         sent = self.client.post("/api/auth/password/forgot", json={"email": "test@example.com"})
         self.assertEqual(sent.status_code, 200)
-        # The development-only token is returned by the internal delivery helper.
-        reset = auth._deliver_action("test@example.com", "reset_password")
+        self.assertIn("dev_token", sent.json())
         response = self.client.post("/api/auth/password/reset", json={
-            "token": reset["dev_token"], "password": "a-new-secure-password"
+            "token": sent.json()["dev_token"], "password": "a-new-secure-password"
         })
         self.assertEqual(response.status_code, 200, response.text)
         again = self.client.post("/api/auth/password/reset", json={
-            "token": reset["dev_token"], "password": "another-secure-password"
+            "token": sent.json()["dev_token"], "password": "another-secure-password"
         })
         self.assertEqual(again.status_code, 400)
         login = self.client.post("/api/auth/login", json={
