@@ -39,7 +39,7 @@ For Gmail SMTP, use a dedicated Google account and a Google App Password (requir
 - `SMTP_PASSWORD=your-16-character-app-password`
 - `SMTP_FROM=your-sender@gmail.com`
 
-Set `APP_ENV=production`. Do not set `AUTH_DEV_RETURN_TOKEN=true in production.
+Set `APP_ENV=production`. Do not set `AUTH_DEV_RETURN_TOKEN=true` in production.
 
 For local tests only, set `APP_ENV=development` and `AUTH_DEV_RETURN_TOKEN=true`. This returns verification tokens in API responses instead of sending email; it must never be enabled in production.
 
