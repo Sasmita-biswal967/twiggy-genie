@@ -74,8 +74,6 @@ export default function Home() {
     finally { setLoadingRestaurants(false); }
   }, [request, selectedCuisine, token]);
 
-  useEffect(() => { if (token) { void refreshCart(); void loadRestaurants(); void loadOrders(); } }, [token, refreshCart, loadRestaurants, loadOrders]);
-
   const loadOrders = useCallback(async () => {
     if (!token) return;
     try {
@@ -83,6 +81,8 @@ export default function Home() {
       setOrders(data.orders || []);
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not load order history'); }
   }, [request, token]);
+
+  useEffect(() => { if (token) { void refreshCart(); void loadRestaurants(); void loadOrders(); } }, [token, refreshCart, loadRestaurants, loadOrders]);
 
   const refreshOrder = useCallback(async (orderId: string) => {
     if (!token) return;
