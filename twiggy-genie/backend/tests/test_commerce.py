@@ -153,6 +153,64 @@ class CommerceTests(unittest.TestCase):
         with self.assertRaisesRegex(c.CommerceError, "between 1 and 5"):
             c.search_restaurants(token, min_spice_level=6)
 
+    def test_combined_price_and_eta_filters_must_match_same_dish(self):
+        token = c.create_profile({
+            "diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 1000
+        })
+        restaurant = {
+            "id": "R-SEARCH-TEST", "name": "Search Test", "city": "Bengaluru",
+            "cuisine": "Test", "rating": 4.5, "is_open": True, "price_band": 1,
+            "lat": 13.0, "lng": 77.0,
+        }
+        slow_cheap = {
+            "id": "D-SEARCH-CHEAP", "restaurant_id": "R-SEARCH-TEST",
+            "name": "Cheap slow dish", "veg_type": "veg", "jain_friendly": True,
+            "allergens": [], "price": 100, "prep_minutes": 60, "spice_level": 1,
+        }
+        fast_expensive = {
+            "id": "D-SEARCH-FAST", "restaurant_id": "R-SEARCH-TEST",
+            "name": "Fast expensive dish", "veg_type": "veg", "jain_friendly": True,
+            "allergens": [], "price": 300, "prep_minutes": 1, "spice_level": 1,
+        }
+        with patch.dict(c.RESTAURANTS, {"R-SEARCH-TEST": restaurant}), \\
+             patch.dict(c.DISHES, {
+                 "D-SEARCH-CHEAP": slow_cheap,
+                 "D-SEARCH-FAST": fast_expensive,
+             }):
+            results = c.search_restaurants(token, max_price=150, max_eta=20)
+        self.assertNotIn("R-SEARCH-TEST", {item["id"] for item in results})
+
+    def test_price_filter_eta_is_calculated_from_a_qualifying_dish(self):
+        token = c.create_profile({
+            "diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 1000
+        })
+        restaurant = {
+            "id": "R-SEARCH-ETA", "name": "ETA Test", "city": "Bengaluru",
+            "cuisine": "Test", "rating": 4.5, "is_open": True, "price_band": 1,
+            "lat": 13.0, "lng": 77.0,
+        }
+        slow_cheap = {
+            "id": "D-SEARCH-ETA-CHEAP", "restaurant_id": "R-SEARCH-ETA",
+            "name": "Cheap slow dish", "veg_type": "veg", "jain_friendly": True,
+            "allergens": [], "price": 100, "prep_minutes": 60, "spice_level": 1,
+        }
+        fast_expensive = {
+            "id": "D-SEARCH-ETA-FAST", "restaurant_id": "R-SEARCH-ETA",
+            "name": "Fast expensive dish", "veg_type": "veg", "jain_friendly": True,
+            "allergens": [], "price": 300, "prep_minutes": 1, "spice_level": 1,
+        }
+        with patch.dict(c.RESTAURANTS, {"R-SEARCH-ETA": restaurant}), \\
+             patch.dict(c.DISHES, {
+                 "D-SEARCH-ETA-CHEAP": slow_cheap,
+                 "D-SEARCH-ETA-FAST": fast_expensive,
+             }):
+            results = c.search_restaurants(token, max_price=150)
+        result = next(item for item in results if item["id"] == "R-SEARCH-ETA")
+        self.assertEqual(
+            result["eta_minutes"],
+            c.restaurant_eta(restaurant, c.profile_for(token), slow_cheap["prep_minutes"]),
+        )
+
     def test_user_isolation(self):
         other = c.create_profile({
             "diet": "veg",
