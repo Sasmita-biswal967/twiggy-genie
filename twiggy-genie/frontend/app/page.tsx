@@ -17,7 +17,7 @@ const money = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency',
 
 export default function Home() {
   const [token, setToken] = useState('');
-  const [authMode, setAuthMode] = useState<'register' | 'login' | 'forgot' | 'reset' | 'verify'>('login');
+  const [authMode, setAuthMode] = useState<'register' | 'login' | 'forgot' | 'reset'>('login');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -269,10 +269,10 @@ export default function Home() {
       <nav className="topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><span className="top-note">A little smarter. A lot more delicious.</span><button type="button" className="theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}><span aria-hidden="true">{theme === 'light' ? '☾' : '☀'}</span><span>{theme === 'light' ? 'Dark mode' : 'Light mode'}</span></button></nav>
       <section className="welcome-layout">
         <div className="welcome-copy"><span className="eyebrow"><i /> YOUR AI FOOD COMPANION</span><h1>Good food.<br /><em>Good mood.</em><br />Genie knows.</h1><p>Discover local favourites, get thoughtful recommendations and order with your preferences in control.</p><div className="welcome-points"><span>✦ Preference-aware picks</span><span>✦ Allergen-conscious menus</span><span>✦ You stay in control</span></div><div className="food-orbit"><div className="orbit-ring" /><div className="orbit-plate">🥘</div><span className="orbit-tag tag-one">Fresh picks</span><span className="orbit-tag tag-two">Made for you</span><span className="orbit-star">✦</span></div></div>
-        <form className="profile-card" onSubmit={authMode==='register'?registerAccount:authMode==='login'?passwordLogin:authMode==='forgot'?forgotPassword:authMode==='reset'?resetPassword:verifyEmail}>
+        <form className="profile-card" onSubmit={authMode==='register'?registerAccount:authMode==='login'?passwordLogin:authMode==='forgot'?forgotPassword:authMode==='reset'?resetPassword:passwordLogin}>
           <div className="card-kicker">YOUR ACCOUNT <span>SECURE SIGN-IN</span></div>
-          <h2>{authMode==='register'?'Set your table.':authMode==='login'?'Welcome back.':authMode==='forgot'?'Reset your password.':authMode==='reset'?'Choose a new password.':'Verify your email.'}</h2>
-          <p>{authMode==='register'?'Create an account and save your food preferences.':authMode==='login'?'Sign in with your email and password.':authMode==='forgot'?'We’ll send a secure password-reset link to your email.':authMode==='reset'?'Your reset link is valid for 30 minutes.':'Open the verification link sent to your email, or enter the development token.'}</p>
+          <h2>{authMode==='register'?'Set your table.':authMode==='login'?'Welcome back.':authMode==='forgot'?'Reset your password.':authMode==='reset'?'Choose a new password.':'Welcome back.'}</h2>
+          <p>{authMode==='register'?'Create an account and save your food preferences.':authMode==='login'?'Sign in with your email and password.':authMode==='forgot'?'We’ll send a secure password-reset link to your email.':authMode==='reset'?'Your reset link is valid for 30 minutes.':'Sign in with your email and password.'}</p>
           {authMode==='register' ? <>
             <label htmlFor="fullName">Full name</label><input id="fullName" value={fullName} onChange={e=>setFullName(e.target.value)} required maxLength={100} />
             <label htmlFor="email">Gmail / email address</label><input id="email" type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required />
@@ -285,17 +285,14 @@ export default function Home() {
             {authMode==='login'&&<><label htmlFor="password">Password</label><div className="password-field"><input id="password" type={showPassword?'text':'password'} autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required /><button type="button" className="password-visibility" onClick={()=>setShowPassword(v=>!v)} aria-label={showPassword?'Hide password':'Show password'} title={showPassword?'Hide password':'Show password'}>{showPassword?'Hide':'Show'}</button></div></>}
           </> : authMode==='reset' ? <>
             <label htmlFor="newPassword">New password <small>minimum 10 characters</small></label><div className="password-field"><input id="newPassword" type={showPassword?'text':'password'} value={resetPasswordValue} onChange={e=>setResetPasswordValue(e.target.value)} minLength={10} required /><button type="button" className="password-visibility" onClick={()=>setShowPassword(v=>!v)} aria-label={showPassword?'Hide password':'Show password'} title={showPassword?'Hide password':'Show password'}>{showPassword?'Hide':'Show'}</button></div>
-          </> : <>
-            <label htmlFor="emailToken">Email verification token</label><input id="emailToken" value={actionToken} onChange={e=>setActionToken(e.target.value)} required />
-          </>}
-          <button className="primary-btn profile-submit" type="submit" disabled={busy}>{busy?'Please wait…':authMode==='register'?'Create account':authMode==='login'?'Sign in':authMode==='forgot'?'Send reset link':authMode==='reset'?'Update password':'Verify email'} <span>↗</span></button>
+          </> : null}
+          <button className="primary-btn profile-submit" type="submit" disabled={busy}>{busy?'Please wait…':authMode==='register'?'Create account':authMode==='login'?'Sign in':authMode==='forgot'?'Send reset link':authMode==='reset'?'Update password':'Sign in'} <span>↗</span></button>
           {authMode==='login'&&<button type="button" className="primary-btn google-btn profile-submit" onClick={startGoogleSignIn}>Continue with Google <span>↗</span></button>}
           <div className="privacy-note">{notice || 'Your account and food preferences stay linked to your profile.'}</div>
           <div className="privacy-note">
             {authMode!=='register'&&<button type="button" onClick={()=>{setAuthMode('register');setNotice('');}}>Create account</button>}
             {authMode!=='login'&&<button type="button" onClick={()=>{setAuthMode('login');setNotice('');}}>Email login</button>}
             {authMode==='login'&&<button type="button" onClick={()=>{setAuthMode('forgot');setNotice('');}}>Forgot password?</button>}
-            {authMode==='verify'&&<button type="button" onClick={()=>{setAuthMode('login');setNotice('');}}>Back to sign in</button>}
           </div>
         </form>
       </section><footer className="landing-footer"><span>TWIGGY GENIE © 2026</span><span>Thoughtful ordering, powered by AI.</span></footer>
