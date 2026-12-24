@@ -17,6 +17,12 @@ const money = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency',
 
 export default function Home() {
   const [token, setToken] = useState('');
+  const [authMode, setAuthMode] = useState<'register' | 'login' | 'forgot' | 'reset' | 'verify'>('register');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [resetPasswordValue, setResetPasswordValue] = useState('');
+  const [actionToken, setActionToken] = useState('');
   const [profile, setProfile] = useState<Profile>({ diet: 'veg', city: 'Bengaluru', allergens: [], budget: 500 });
   const [allergenInput, setAllergenInput] = useState('');
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
@@ -65,18 +71,119 @@ export default function Home() {
 
   useEffect(() => { if (token) { void refreshCart(); void loadRestaurants(); } }, [token, refreshCart, loadRestaurants]);
 
-  async function createProfile(event: FormEvent) {
+  function acceptSession(data: any) {
+    setToken(data.token);
+    if (data.profile) setProfile(p => ({
+      ...p,
+      diet: data.profile.diet || p.diet,
+      city: data.profile.city || p.city,
+      allergens: data.profile.allergens || p.allergens,
+      budget: data.profile.budget || p.budget,
+    }));
+    setNotice('');
+  }
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const verificationToken = params.get('verify_email');
+    const resetToken = params.get('reset_password');
+    if (verificationToken) {
+      window.history.replaceState({}, '', window.location.pathname);
+      void fetch(API + '/api/auth/email/verify', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: verificationToken }),
+      }).then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Email verification failed');
+        acceptSession(data);
+      }).catch(error => setNotice(error instanceof Error ? error.message : 'Email verification failed'));
+    } else if (resetToken) {
+      window.history.replaceState({}, '', window.location.pathname);
+      setActionToken(resetToken);
+      setAuthMode('reset');
+      setNotice('Choose a new password for your account.');
+    }
+  }, []);
+
+  useEffect(() => {
+    function onGoogleMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin || !event.data?.token || !event.data?.profile) return;
+      acceptSession(event.data);
+      setNotice('Signed in with Google.');
+    }
+    window.addEventListener('message', onGoogleMessage);
+    return () => window.removeEventListener('message', onGoogleMessage);
+  }, []);
+
+  async function registerAccount(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     try {
       const allergens = allergenInput.split(',').map(x => x.trim()).filter(Boolean);
-      const data = await request('/api/auth/signup', { ...profile, allergens });
-      setProfile(p => ({ ...p, allergens }));
-      setToken(data.token);
-      setMessages([{ role: 'assistant', text: `Your ${profile.diet} profile is ready for ${profile.city}. I’ll filter dishes against your preferences and ${money(profile.budget)} budget. Let’s find something lovely.` }]);
-      setNotice('');
-    } catch (error) { setNotice(error instanceof Error ? error.message : 'Profile creation failed'); }
+      const data = await request('/api/auth/register', { full_name: fullName, email, password, ...profile, allergens });
+      setAuthMode('verify');
+      setActionToken(data.dev_token || '');
+      setNotice(data.message || 'Check your email for a verification link.');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Registration failed'); }
     finally { setBusy(false); }
+  }
+
+  async function passwordLogin(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try { acceptSession(await request('/api/auth/login', { email, password })); }
+    catch (error) { setNotice(error instanceof Error ? error.message : 'Login failed'); }
+    finally { setBusy(false); }
+  }
+
+  async function verifyEmail(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try { acceptSession(await request('/api/auth/email/verify', { token: actionToken })); }
+    catch (error) { setNotice(error instanceof Error ? error.message : 'Email verification failed'); }
+    finally { setBusy(false); }
+  }
+
+  async function resendVerification() {
+    setBusy(true);
+    try {
+      const data = await request('/api/auth/email/verification/send', { email });
+      setNotice(data.message || 'If the account is eligible, a verification email has been sent.');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not resend verification email'); }
+    finally { setBusy(false); }
+  }
+
+  async function forgotPassword(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const data = await request('/api/auth/password/forgot', { email });
+      if (data.dev_token) {
+        setActionToken(data.dev_token);
+        setAuthMode('reset');
+      }
+      setNotice(data.message || 'If an account exists, a reset link has been sent.');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not request password reset'); }
+    finally { setBusy(false); }
+  }
+
+  async function resetPassword(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const data = await request('/api/auth/password/reset', { token: actionToken, password: resetPasswordValue });
+      setAuthMode('login');
+      setPassword('');
+      setResetPasswordValue('');
+      setActionToken('');
+      setNotice(data.message || 'Password updated. Sign in with your new password.');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Password reset failed'); }
+    finally { setBusy(false); }
+  }
+
+  function startGoogleSignIn() {
+    const popup = window.open(API + '/api/auth/google/start', 'twiggy-google-auth', 'width=520,height=680');
+    if (!popup) setNotice('Allow pop-ups to continue with Google.');
   }
 
   async function openMenu(restaurant: Restaurant) {
@@ -147,11 +254,35 @@ export default function Home() {
       <nav className="topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><span className="top-note">A little smarter. A lot more delicious.</span></nav>
       <section className="welcome-layout">
         <div className="welcome-copy"><span className="eyebrow"><i /> YOUR AI FOOD COMPANION</span><h1>Good food.<br /><em>Good mood.</em><br />Genie knows.</h1><p>Discover local favourites, get thoughtful recommendations and order with your preferences in control.</p><div className="welcome-points"><span>✦ Preference-aware picks</span><span>✦ Allergen-conscious menus</span><span>✦ You stay in control</span></div><div className="food-orbit"><div className="orbit-ring" /><div className="orbit-plate">🥘</div><span className="orbit-tag tag-one">Fresh picks</span><span className="orbit-tag tag-two">Made for you</span><span className="orbit-star">✦</span></div></div>
-        <form className="profile-card" onSubmit={createProfile}><div className="card-kicker">LET’S GET PERSONAL <span>01 / 01</span></div><h2>Set your table.</h2><p>Tell Genie a little about what works for you.</p>
-          <label>How do you eat?</label><div className="diet-options">{[{value:'veg',label:'Veg',icon:'🥬'},{value:'jain',label:'Jain',icon:'🌿'},{value:'eggetarian',label:'Egg',icon:'🥚'},{value:'nonveg',label:'Non-veg',icon:'🍗'}].map(x=><button type="button" key={x.value} className={profile.diet===x.value?'selected':''} onClick={()=>setProfile(p=>({...p,diet:x.value}))}><span>{x.icon}</span>{x.label}</button>)}</div>
-          <div className="form-grid"><div><label htmlFor="city">Your city</label><select id="city" value={profile.city} onChange={e=>setProfile(p=>({...p,city:e.target.value}))}>{['Bengaluru','Mumbai','Delhi','Hyderabad','Chennai','Pune'].map(x=><option key={x}>{x}</option>)}</select></div><div><label htmlFor="budget">Budget per order</label><div className="input-prefix"><span>₹</span><input id="budget" type="number" min="1" max="100000" value={profile.budget} onChange={e=>setProfile(p=>({...p,budget:Number(e.target.value)}))} required /></div></div></div>
-          <label htmlFor="allergens">Avoid ingredients <small>optional · comma separated</small></label><input id="allergens" value={allergenInput} onChange={e=>setAllergenInput(e.target.value)} placeholder="e.g. peanuts, dairy" />
-          <button className="primary-btn profile-submit" type="submit" disabled={busy}>{busy?'Preparing your table…':'Explore food near me'} <span>↗</span></button><div className="privacy-note">⌑ Your dietary preferences are used to filter your menu.</div>
+        <form className="profile-card" onSubmit={authMode==='register'?registerAccount:authMode==='login'?passwordLogin:authMode==='forgot'?forgotPassword:authMode==='reset'?resetPassword:verifyEmail}>
+          <div className="card-kicker">YOUR ACCOUNT <span>SECURE SIGN-IN</span></div>
+          <h2>{authMode==='register'?'Set your table.':authMode==='login'?'Welcome back.':authMode==='forgot'?'Reset your password.':authMode==='reset'?'Choose a new password.':'Verify your email.'}</h2>
+          <p>{authMode==='register'?'Create an account and save your food preferences.':authMode==='login'?'Sign in with your email and password.':authMode==='forgot'?'We’ll send a secure password-reset link to your email.':authMode==='reset'?'Your reset link is valid for 30 minutes.':'Open the verification link sent to your email, or enter the development token.'}</p>
+          {authMode==='register' ? <>
+            <label htmlFor="fullName">Full name</label><input id="fullName" value={fullName} onChange={e=>setFullName(e.target.value)} required maxLength={100} />
+            <label htmlFor="email">Gmail / email address</label><input id="email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required />
+            <label htmlFor="password">Password <small>minimum 10 characters</small></label><input id="password" type="password" value={password} onChange={e=>setPassword(e.target.value)} minLength={10} required />
+            <label>How do you eat?</label><div className="diet-options">{[{value:'veg',label:'Veg',icon:'🥬'},{value:'jain',label:'Jain',icon:'🌿'},{value:'eggetarian',label:'Egg',icon:'🥚'},{value:'nonveg',label:'Non-veg',icon:'🍗'}].map(x=><button type="button" key={x.value} className={profile.diet===x.value?'selected':''} onClick={()=>setProfile(p=>({...p,diet:x.value}))}><span>{x.icon}</span>{x.label}</button>)}</div>
+            <div className="form-grid"><div><label htmlFor="city">Your city</label><select id="city" value={profile.city} onChange={e=>setProfile(p=>({...p,city:e.target.value}))}>{['Bengaluru','Mumbai','Delhi','Hyderabad','Chennai','Pune'].map(x=><option key={x}>{x}</option>)}</select></div><div><label htmlFor="budget">Budget per order</label><div className="input-prefix"><span>₹</span><input id="budget" type="number" min="1" max="100000" value={profile.budget} onChange={e=>setProfile(p=>({...p,budget:Number(e.target.value)}))} required /></div></div></div>
+            <label htmlFor="allergens">Avoid ingredients <small>optional · comma separated</small></label><input id="allergens" value={allergenInput} onChange={e=>setAllergenInput(e.target.value)} placeholder="e.g. peanuts, dairy" />
+          </> : authMode==='login' || authMode==='forgot' ? <>
+            <label htmlFor="email">Email address</label><input id="email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required />
+            {authMode==='login'&&<><label htmlFor="password">Password</label><input id="password" type="password" value={password} onChange={e=>setPassword(e.target.value)} required /></>}
+          </> : authMode==='reset' ? <>
+            <label htmlFor="newPassword">New password <small>minimum 10 characters</small></label><input id="newPassword" type="password" value={resetPasswordValue} onChange={e=>setResetPasswordValue(e.target.value)} minLength={10} required />
+          </> : <>
+            <label htmlFor="emailToken">Email verification token</label><input id="emailToken" value={actionToken} onChange={e=>setActionToken(e.target.value)} required />
+          </>}
+          <button className="primary-btn profile-submit" type="submit" disabled={busy}>{busy?'Please wait…':authMode==='register'?'Create account':authMode==='login'?'Sign in':authMode==='forgot'?'Send reset link':authMode==='reset'?'Update password':'Verify email'} <span>↗</span></button>
+          {authMode==='login'&&<button type="button" className="primary-btn profile-submit" onClick={startGoogleSignIn}>Continue with Google <span>↗</span></button>}
+          {authMode==='verify'&&<button type="button" className="primary-btn profile-submit" onClick={resendVerification} disabled={busy}>Resend verification email <span>↗</span></button>}
+          <div className="privacy-note">{notice || 'Your account and food preferences stay linked to your profile.'}</div>
+          <div className="privacy-note">
+            {authMode!=='register'&&<button type="button" onClick={()=>{setAuthMode('register');setNotice('');}}>Create account</button>}
+            {authMode!=='login'&&<button type="button" onClick={()=>{setAuthMode('login');setNotice('');}}>Email login</button>}
+            {authMode==='login'&&<button type="button" onClick={()=>{setAuthMode('forgot');setNotice('');}}>Forgot password?</button>}
+            {authMode==='verify'&&<button type="button" onClick={()=>{setAuthMode('login');setNotice('');}}>Back to sign in</button>}
+          </div>
         </form>
       </section><footer className="landing-footer"><span>TWIGGY GENIE © 2026</span><span>Thoughtful ordering, powered by AI.</span></footer>
       {notice && <div className="toast">{notice}</div>}
@@ -160,7 +291,7 @@ export default function Home() {
 
   return (
     <main className="app-page">
-      <header className="app-topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><div className="delivery-location"><span className="location-pin">⌖</span><div><small>DELIVERING IN</small><b>{profile.city}</b></div></div><div className="top-actions"><span className="secure-pill"><i /> Profile protected</span><button className="avatar-button" onClick={()=>{setToken('');setCart(null);setPreview(null);}}>S</button></div></header>
+      <header className="app-topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><div className="delivery-location"><span className="location-pin">⌖</span><div><small>DELIVERING IN</small><b>{profile.city}</b></div></div><div className="top-actions"><span className="secure-pill"><i /> Profile protected</span><button className="avatar-button" onClick={()=>{setToken('');setCart(null);setPreview(null);setAuthMode('login');}}>S</button></div></header>
       <div className="app-shell">
         <aside className="left-rail"><div className="rail-label">YOUR SPACE</div><button className={activeTab==='discover'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('discover')}><span>⌂</span> Discover</button><button className={activeTab==='genie'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('genie')}><span>✳</span> Ask Genie</button><div className="rail-divider" /><div className="rail-label">YOUR PREFERENCES</div><div className="preference-card"><span className="preference-icon">♧</span><div><b>{profile.diet}</b><small>Diet preference</small></div><span className="preference-check">✓</span></div><div className="preference-card"><span className="preference-icon">₹</span><div><b>{money(profile.budget)}</b><small>Order budget</small></div></div><div className="preference-card"><span className="preference-icon">⌖</span><div><b>{profile.city}</b><small>Delivery city</small></div></div><div className="rail-tip"><span>✦ GENIE TIP</span><p>Tell Genie your mood, budget or craving. It’ll find a match.</p><button onClick={()=>sendMessage('Recommend a highly rated meal within my budget.')}>Find my next meal ↗</button></div></aside>
 
