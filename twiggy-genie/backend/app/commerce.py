@@ -327,6 +327,36 @@ def add_to_cart(token: str, dish_id: str, quantity: int = 1) -> dict:
     return view_cart(token)
 
 
+
+def set_cart_item_quantity(token: str, dish_id: str, quantity: int) -> dict:
+    """Set a cart item's quantity; zero removes it."""
+    profile = profile_for(token)
+    if quantity < 0 or quantity > 50:
+        raise CommerceError("Quantity must be between 0 and 50")
+    cart = CARTS.setdefault(token, {})
+    if dish_id not in cart:
+        raise CommerceError("Dish is not in your cart")
+    if quantity == 0:
+        cart.pop(dish_id)
+    else:
+        dish = DISHES.get(dish_id)
+        if not dish:
+            raise CommerceError("Dish not found")
+        restaurant = RESTAURANTS[dish["restaurant_id"]]
+        if not restaurant["is_open"]:
+            raise CommerceError("Restaurant is closed and cannot accept orders")
+        if not allowed(dish, profile):
+            raise CommerceError("Dish violates your dietary or allergen profile")
+        candidate = dict(cart)
+        candidate[dish_id] = quantity
+        total = sum(DISHES[item_id]["price"] * count for item_id, count in candidate.items())
+        if total > profile["budget"]:
+            raise CommerceError(f"Cart total ₹{total} exceeds your budget of ₹{profile['budget']}")
+        CARTS[token] = candidate
+    _save_record("cart", token, CARTS[token])
+    return view_cart(token)
+
+
 def view_cart(token: str) -> dict:
     profile = profile_for(token)
     items = []
