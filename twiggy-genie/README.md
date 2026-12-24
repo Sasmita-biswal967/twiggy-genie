@@ -36,8 +36,8 @@ Open `http://localhost:3000`. Backend health: `http://localhost:8000/health`.
 
 ## Deploy architecture
 
-- Frontend: Vercel, root directory `frontend`, env `NEXT_PUBLIC_API_URL=https://<backend-host>`.
-- Backend + MCP: Render web service, root directory `backend`, Docker runtime, health check `/health`.
+- Frontend: Vercel, root directory `twiggy-genie/frontend`, env `NEXT_PUBLIC_API_URL=https://<backend-host>`.
+- Backend + MCP: Render web service, root directory `twiggy-genie/backend`, Docker runtime, health check `/health`.
 - Configure `CORS_ORIGINS` to the exact Vercel origin. Add a managed PostgreSQL database and migrate in-memory stores before scaling beyond a single backend process.
 
 ## Security notes / known work remaining
