@@ -42,7 +42,7 @@ Open `http://localhost:3000`. Backend health: `http://localhost:8000/health`.
 
 ## Security notes / known work remaining
 
-The commerce policy is enforced outside the model. Confirmation IDs are random, user-bound, expire after five minutes, bind to a cart hash, and are one-use. Restaurant descriptions are treated as untrusted strings. This initial scaffold stores sessions in process memory; use PostgreSQL/Redis for production persistence and multiple workers. The chat route currently provides a safe deterministic fallback, not a fully enabled LLM function-calling loop. Do not represent this scaffold as fully challenge-complete until the remaining work and live deployment checks are done.
+The commerce policy is enforced outside the model. Confirmation IDs are random, user-bound, expire after five minutes, bind to a cart hash, and are one-use. Restaurant descriptions are treated as untrusted strings and are not sent to model tools. With `DATABASE_URL` configured, profiles, carts, confirmations and orders are persisted in PostgreSQL; in-memory state is the local fallback. The chat route uses Gemini function calling with explicit server-side tool dispatch and a deterministic fallback when no provider key is configured. The chat request currently returns a completed response with its tool trace; token-by-token streaming is not implemented. Do not represent the project as fully challenge-complete until the remaining live MCP, deployment and adversarial checks pass.
 
 ## M6 evaluation
 
@@ -88,7 +88,7 @@ The supplied high-value sample has a ₹400 profile budget, so it is blocked by 
 | M1 Auth/profile | Email/password + Google OAuth routes, profile preferences, opaque bearer token; eval token creates fresh profiles | Live registration/login, persistence and account isolation checks |
 | M2 Commerce API | Dataset-backed search/menu/cart/order API, cuisine/veg/price/rating/ETA/spice filters, budget and closed-restaurant checks, simulator lifecycle | Run full REST and deployed regression suite |
 | M3 MCP | Streamable HTTP MCP app is mounted by `app.main:app` at `/mcp`; eight required tools plus exact cart quantity update; bearer token validated per call | Re-run MCP Inspector against deployed endpoint and exercise every tool with two users |
-| M4 Genie | Gemini function-calling agent, chat history, tool trace, safe menu/cart/preview tools; web UI has a live cart and manual confirmation checkout | Still needs chat-driven confirmation-to-placement and end-to-end multi-turn acceptance tests; chat responses are not currently streamed |
+| M4 Genie | Gemini function-calling agent, chat history, visible tool trace, exact cart edits, safe menu/cart/preview tools; web chat accepts explicit yes/no checkout confirmation and performs a separate authenticated placement request | End-to-end multi-turn acceptance tests still required; chat responses are not currently streamed |
 | M5 Guardrails | Server-side diet/allergen, budget, restaurant-open, cart snapshot, expiry, one-use and high-value approval checks; restaurant descriptions are not passed to the model tools | Expand adversarial regression tests and test through deployed MCP |
 | M6 Evals | Reproducible 40-intent deterministic commerce pipeline plus independent high-value and injection probes | Not an LLM or external MCP-client evaluation; rerun after current changes and publish fresh results |
 
