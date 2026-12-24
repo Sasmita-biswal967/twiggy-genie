@@ -137,9 +137,8 @@ export default function Home() {
     try {
       const allergens = allergenInput.split(',').map(x => x.trim()).filter(Boolean);
       const data = await request('/api/auth/register', { full_name: fullName, email, password, ...profile, allergens });
-      setAuthMode('verify');
-      setActionToken(data.dev_token || '');
-      setNotice(data.message || 'Check your email for a verification link.');
+      acceptSession(data);
+      setNotice(data.message || 'Account created. You are now signed in.');
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Registration failed'); }
     finally { setBusy(false); }
   }
@@ -291,7 +290,6 @@ export default function Home() {
           </>}
           <button className="primary-btn profile-submit" type="submit" disabled={busy}>{busy?'Please wait…':authMode==='register'?'Create account':authMode==='login'?'Sign in':authMode==='forgot'?'Send reset link':authMode==='reset'?'Update password':'Verify email'} <span>↗</span></button>
           {authMode==='login'&&<button type="button" className="primary-btn google-btn profile-submit" onClick={startGoogleSignIn}>Continue with Google <span>↗</span></button>}
-          {(authMode==='verify'||authMode==='login')&&<button type="button" className="resend-link" onClick={resendVerification} disabled={busy||!email.trim()}>{busy?'Please wait…':'Resend verification email'}</button>}
           <div className="privacy-note">{notice || 'Your account and food preferences stay linked to your profile.'}</div>
           <div className="privacy-note">
             {authMode!=='register'&&<button type="button" onClick={()=>{setAuthMode('register');setNotice('');}}>Create account</button>}
