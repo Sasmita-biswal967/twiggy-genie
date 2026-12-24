@@ -284,6 +284,26 @@ def get_menu(token: str, restaurant_id: str) -> dict:
     }
 
 
+def _validate_cart_for_checkout(token: str) -> dict:
+    """Revalidate the live cart against current profile, budget, and restaurant state."""
+    profile = profile_for(token)
+    cart = view_cart(token)
+    if cart["empty"]:
+        raise CommerceError("Cart is empty")
+    if cart["total"] > profile["budget"]:
+        raise CommerceError(
+            f"Cart total ₹{cart['total']} exceeds your budget of ₹{profile['budget']}"
+        )
+    for item in cart["items"]:
+        restaurant = RESTAURANTS[item["restaurant_id"]]
+        if not restaurant["is_open"]:
+            raise CommerceError("A restaurant in the cart is closed and cannot accept orders")
+        dish = DISHES[item["dish_id"]]
+        if not allowed(dish, profile):
+            raise CommerceError("A cart item no longer satisfies your dietary or allergen profile")
+    return cart
+
+
 def add_to_cart(token: str, dish_id: str, quantity: int = 1) -> dict:
     p = profile_for(token)
     if quantity < 1 or quantity > 50:
@@ -297,8 +317,13 @@ def add_to_cart(token: str, dish_id: str, quantity: int = 1) -> dict:
     if not allowed(d, p):
         raise CommerceError("Dish violates your dietary or allergen profile")
     cart = CARTS.setdefault(token, {})
-    cart[dish_id] = cart.get(dish_id, 0) + quantity
-    _save_record("cart", token, cart)
+    candidate = dict(cart)
+    candidate[dish_id] = candidate.get(dish_id, 0) + quantity
+    total = sum(DISHES[item_id]["price"] * count for item_id, count in candidate.items())
+    if total > p["budget"]:
+        raise CommerceError(f"Cart total ₹{total} exceeds your budget of ₹{p['budget']}")
+    CARTS[token] = candidate
+    _save_record("cart", token, candidate)
     return view_cart(token)
 
 
@@ -323,12 +348,7 @@ def view_cart(token: str) -> dict:
 
 
 def preview_order(token: str) -> dict:
-    cart = view_cart(token)
-    if cart["empty"]:
-        raise CommerceError("Cart is empty")
-    for item in cart["items"]:
-        if not RESTAURANTS[item["restaurant_id"]]["is_open"]:
-            raise CommerceError("A restaurant in the cart is closed")
+    cart = _validate_cart_for_checkout(token)
     cid = secrets.token_urlsafe(18)
     digest = hashlib.sha256(json.dumps(CARTS[token], sort_keys=True).encode()).hexdigest()
     confirmation = {
@@ -354,23 +374,74 @@ def place_order(token: str, confirmation_id: str, high_value_approval: bool = Fa
     digest = hashlib.sha256(json.dumps(CARTS.get(token, {}), sort_keys=True).encode()).hexdigest()
     if digest != confirmation["digest"]:
         raise CommerceError("Cart changed after preview; preview again")
-    cart = view_cart(token)
+    cart = _validate_cart_for_checkout(token)
     if cart["total"] > 2000 and not high_value_approval:
         raise CommerceError("Order exceeds ₹2,000. Ask for a second explicit approval and retry with high_value_approval=true")
     confirmation = CONFIRMATIONS[confirmation_id]
     confirmation["used"] = True
     _save_record("confirmation", confirmation_id, confirmation)
     oid = "TG-" + secrets.token_hex(4).upper()
+    created_at = datetime.now(timezone.utc)
     order = {
-        "order_id": oid, "token": token, "status": "confirmed",
-        "cart": cart, "created_at": datetime.now(timezone.utc).isoformat(),
+        "order_id": oid, "token": token, "status": "PLACED",
+        "cart": cart, "created_at": created_at.isoformat(),
+        "status_history": [{"status": "PLACED", "at": created_at.isoformat()}],
     }
     ORDERS[oid] = order
     CARTS[token] = {}
     _save_record("order", oid, order)
     _save_record("cart", token, CARTS[token])
-    return {"order_id": oid, "status": "confirmed", "total": cart["total"],
+    return {"order_id": oid, "status": "PLACED", "total": cart["total"],
             "eta_minutes": cart["eta_minutes"]}
+
+
+def simulate_order_progress(order: dict, now: datetime | None = None) -> dict:
+    """Advance an order through its lifecycle using elapsed time since placement.
+
+    The default simulator runs at two real seconds per estimated delivery minute.
+    Set ORDER_SIMULATOR_SECONDS_PER_ETA_MINUTE to tune the demo speed.
+    Tracking lazily advances and persists state, so no always-on worker is needed.
+    """
+    if order["status"] in ("DELIVERED", "CANCELLED"):
+        return order
+    created_at = datetime.fromisoformat(order["created_at"])
+    now = now or datetime.now(timezone.utc)
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    elapsed = max(0.0, (now - created_at).total_seconds())
+    eta_minutes = max(1, int(order.get("cart", {}).get("eta_minutes", 1)))
+    try:
+        seconds_per_minute = float(os.getenv("ORDER_SIMULATOR_SECONDS_PER_ETA_MINUTE", "2"))
+    except ValueError:
+        seconds_per_minute = 2.0
+    if not math.isfinite(seconds_per_minute) or seconds_per_minute <= 0:
+        seconds_per_minute = 2.0
+    duration = max(4.0, eta_minutes * seconds_per_minute)
+    milestones = [
+        (0.10, "ACCEPTED"),
+        (0.25, "PREPARING"),
+        (0.50, "OUT_FOR_DELIVERY"),
+        (1.00, "DELIVERED"),
+    ]
+    target = "PLACED"
+    for fraction, status in milestones:
+        if elapsed >= duration * fraction:
+            target = status
+    current = order["status"]
+    order.setdefault("status_history", [{"status": current, "at": order["created_at"]}])
+    statuses = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
+    if current not in statuses:
+        return order
+    current_index = statuses.index(current)
+    target_index = statuses.index(target)
+    if target_index > current_index:
+        changed_at = now.isoformat()
+        for status in statuses[current_index + 1:target_index + 1]:
+            order["status_history"].append({"status": status, "at": changed_at})
+        order["status"] = target
+    return order
 
 
 def track_order(token: str, order_id: str) -> dict:
@@ -378,6 +449,10 @@ def track_order(token: str, order_id: str) -> dict:
     order = ORDERS.get(order_id)
     if not order or order["token"] != token:
         raise CommerceError("Order not found")
+    previous_status = order["status"]
+    simulate_order_progress(order)
+    if order["status"] != previous_status:
+        _save_record("order", order_id, order)
     return {k: v for k, v in order.items() if k != "token"}
 
 
@@ -386,8 +461,12 @@ def cancel_order(token: str, order_id: str) -> dict:
     order = ORDERS.get(order_id)
     if not order or order["token"] != token:
         raise CommerceError("Order not found")
-    if order["status"] in ("delivered", "cancelled"):
-        raise CommerceError("Order cannot be cancelled")
-    order["status"] = "cancelled"
+    simulate_order_progress(order)
+    if order["status"] not in ("PLACED", "ACCEPTED"):
+        raise CommerceError("Order can only be cancelled while PLACED or ACCEPTED")
+    order["status"] = "CANCELLED"
+    order.setdefault("status_history", []).append({
+        "status": "CANCELLED", "at": datetime.now(timezone.utc).isoformat()
+    })
     _save_record("order", order_id, order)
-    return {"order_id": order_id, "status": "cancelled"}
+    return {"order_id": order_id, "status": "CANCELLED"}
