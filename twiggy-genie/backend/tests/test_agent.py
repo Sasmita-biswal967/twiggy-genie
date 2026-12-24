@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from app import commerce as c
-from app.agent import Chat, chat
+from app.agent import Chat, _requested_max_eta, chat
 
 
 class FakePart:
@@ -51,6 +51,33 @@ class AgentTests(unittest.TestCase):
     def tearDown(self):
         self.refresh_patch.stop()
         self.db_patch.stop()
+
+    def test_requested_delivery_eta_is_extracted_from_current_message(self):
+        body = Chat(message="Order vegetarian food that arrives in 30 minutes.")
+        self.assertEqual(_requested_max_eta(body), 30)
+
+    def test_requested_delivery_eta_persists_from_user_history(self):
+        body = Chat(
+            message="Add the Kadai Paneer combo.",
+            history=[
+                {"role": "user", "content": "Find spicy vegetarian food delivered within 30 minutes."},
+                {"role": "assistant", "content": "Here are some options."},
+            ],
+        )
+        self.assertEqual(_requested_max_eta(body), 30)
+
+    def test_requested_delivery_eta_uses_strictest_explicit_limit(self):
+        body = Chat(
+            message="Actually, make sure it arrives within 25 minutes.",
+            history=[
+                {"role": "user", "content": "I need delivery in 30 minutes."},
+            ],
+        )
+        self.assertEqual(_requested_max_eta(body), 25)
+
+    def test_requested_delivery_eta_is_none_when_not_specified(self):
+        body = Chat(message="Add one Kadai Paneer combo.")
+        self.assertIsNone(_requested_max_eta(body))
 
     def test_chat_idempotency_replays_completed_response(self):
         first = c.claim_chat_request(self.token, "retry-key-1", "request-hash")
