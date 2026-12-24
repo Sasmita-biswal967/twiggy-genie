@@ -172,6 +172,14 @@ def place(body: Place, authorization: str | None = Header(default=None)):
         raise HTTPException(400, str(exc))
 
 
+@app.get("/api/orders")
+def order_history(authorization: str | None = Header(default=None)):
+    try:
+        return {"orders": c.list_orders(auth(authorization))}
+    except c.CommerceError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @app.get("/api/orders/{order_id}")
 def track(order_id: str, authorization: str | None = Header(default=None)):
     try:
