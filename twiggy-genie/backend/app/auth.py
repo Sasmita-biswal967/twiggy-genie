@@ -1,31 +1,33 @@
-"""Account authentication for Twiggy Genie.
+"""Email/password and Google OAuth authentication for Twiggy Genie.
 
-MSG91 owns OTP generation/verification in production. A mock provider is
-available only outside production for local development and automated tests.
+Email verification and password reset use short-lived, single-use tokens delivered
+through configured SMTP. Google sign-in uses the OAuth 2.0 authorization-code flow.
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
 import os
-import re
 import secrets
+import smtplib
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from html import escape
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 
 from . import commerce as c
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 _LOCAL_USERS: dict[str, dict[str, Any]] = {}
-_LOCAL_OTPS: dict[tuple[str, str], dict[str, Any]] = {}
-
-
-def _production() -> bool:
-    return os.getenv("APP_ENV", "production").lower() == "production"
+_LOCAL_ACTIONS: dict[str, dict[str, Any]] = {}
+_GOOGLE_STATES: dict[str, datetime] = {}
+ACTION_TTL = timedelta(minutes=30)
 
 
 def _connect():
@@ -37,26 +39,30 @@ def _connect():
             id TEXT PRIMARY KEY,
             full_name TEXT NOT NULL,
             email TEXT NOT NULL UNIQUE,
-            phone TEXT NOT NULL UNIQUE,
-            password_hash TEXT NOT NULL,
+            phone TEXT UNIQUE,
+            password_hash TEXT,
             phone_verified BOOLEAN NOT NULL DEFAULT FALSE,
             profile_token TEXT NOT NULL UNIQUE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
+    # Migrate accounts created by the earlier phone-OTP implementation.
+    conn.execute("ALTER TABLE twiggy_users ALTER COLUMN phone DROP NOT NULL")
+    conn.execute("ALTER TABLE twiggy_users ALTER COLUMN password_hash DROP NOT NULL")
+    conn.execute("ALTER TABLE twiggy_users ADD COLUMN IF NOT EXISTS google_sub TEXT")
+    conn.execute("ALTER TABLE twiggy_users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS twiggy_users_google_sub_uq ON twiggy_users(google_sub) WHERE google_sub IS NOT NULL")
     conn.execute("""
-        CREATE TABLE IF NOT EXISTS twiggy_otp_challenges (
-            phone TEXT NOT NULL,
+        CREATE TABLE IF NOT EXISTS twiggy_email_actions (
+            token_hash TEXT PRIMARY KEY,
+            email TEXT NOT NULL,
             purpose TEXT NOT NULL,
-            provider TEXT NOT NULL,
-            provider_request_id TEXT,
-            otp_hash TEXT,
             expires_at TIMESTAMPTZ NOT NULL,
-            attempts INTEGER NOT NULL DEFAULT 0,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            PRIMARY KEY (phone, purpose)
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
+    # OTP challenges are no longer part of the authentication system.
+    conn.execute("DROP TABLE IF EXISTS twiggy_otp_challenges")
     return conn
 
 
@@ -64,15 +70,8 @@ def _email(value: str) -> str:
     return value.strip().lower()
 
 
-def _phone(value: str) -> str:
-    value = value.strip().replace(" ", "").replace("-", "")
-    if value.startswith("00"):
-        value = "+" + value[2:]
-    if not value.startswith("+") and value.isdigit() and len(value) == 10:
-        value = "+91" + value
-    if not re.fullmatch(r"\+[1-9]\d{7,14}", value):
-        raise HTTPException(422, "Enter a valid phone number with country code, e.g. +919876543210")
-    return value
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 def _password_hash(password: str) -> str:
@@ -81,7 +80,9 @@ def _password_hash(password: str) -> str:
     return "scrypt$" + salt.hex() + "$" + derived.hex()
 
 
-def _password_ok(password: str, encoded: str) -> bool:
+def _password_ok(password: str, encoded: str | None) -> bool:
+    if not encoded:
+        return False
     try:
         _, salt_hex, digest_hex = encoded.split("$", 2)
         actual = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt_hex), n=2**14, r=8, p=1)
@@ -90,189 +91,147 @@ def _password_ok(password: str, encoded: str) -> bool:
         return False
 
 
-def _get_user_by_email(email: str) -> dict | None:
-    conn = _connect()
-    if conn is None:
-        return next((u for u in _LOCAL_USERS.values() if u["email"] == email), None)
-    with conn:
-        row = conn.execute(
-            "SELECT id,full_name,email,phone,password_hash,phone_verified,profile_token "
-            "FROM twiggy_users WHERE email=%s", (email,)
-        ).fetchone()
-    return _row_user(row)
-
-
-def _get_user_by_phone(phone: str) -> dict | None:
-    conn = _connect()
-    if conn is None:
-        return _LOCAL_USERS.get(phone)
-    with conn:
-        row = conn.execute(
-            "SELECT id,full_name,email,phone,password_hash,phone_verified,profile_token "
-            "FROM twiggy_users WHERE phone=%s", (phone,)
-        ).fetchone()
-    return _row_user(row)
-
-
 def _row_user(row) -> dict | None:
     if not row:
         return None
-    keys = ("id", "full_name", "email", "phone", "password_hash", "phone_verified", "profile_token")
+    keys = ("id", "full_name", "email", "password_hash", "profile_token", "google_sub", "email_verified")
     return dict(zip(keys, row))
 
 
-def _insert_user(user: dict) -> None:
+def _get_user(email: str) -> dict | None:
     conn = _connect()
     if conn is None:
-        _LOCAL_USERS[user["phone"]] = user
+        return _LOCAL_USERS.get(email)
+    with conn:
+        row = conn.execute(
+            "SELECT id,full_name,email,password_hash,profile_token,google_sub,email_verified FROM twiggy_users WHERE email=%s",
+            (email,),
+        ).fetchone()
+    return _row_user(row)
+
+
+def _get_user_by_google_sub(sub: str) -> dict | None:
+    conn = _connect()
+    if conn is None:
+        return next((u for u in _LOCAL_USERS.values() if u.get("google_sub") == sub), None)
+    with conn:
+        row = conn.execute(
+            "SELECT id,full_name,email,password_hash,profile_token,google_sub,email_verified FROM twiggy_users WHERE google_sub=%s",
+            (sub,),
+        ).fetchone()
+    return _row_user(row)
+
+
+def _save_user(user: dict) -> None:
+    conn = _connect()
+    if conn is None:
+        _LOCAL_USERS[user["email"]] = user
         return
     with conn:
-        conn.execute(
-            "INSERT INTO twiggy_users(id,full_name,email,phone,password_hash,phone_verified,profile_token) "
-            "VALUES (%(id)s,%(full_name)s,%(email)s,%(phone)s,%(password_hash)s,FALSE,%(profile_token)s)",
-            user,
-        )
+        conn.execute("""
+            INSERT INTO twiggy_users(id,full_name,email,password_hash,profile_token,google_sub,email_verified)
+            VALUES (%(id)s,%(full_name)s,%(email)s,%(password_hash)s,%(profile_token)s,%(google_sub)s,%(email_verified)s)
+            ON CONFLICT(email) DO UPDATE SET
+              full_name=EXCLUDED.full_name,
+              password_hash=COALESCE(EXCLUDED.password_hash,twiggy_users.password_hash),
+              google_sub=COALESCE(EXCLUDED.google_sub,twiggy_users.google_sub),
+              email_verified=twiggy_users.email_verified OR EXCLUDED.email_verified
+        """, user)
 
 
-def _mark_phone_verified(phone: str) -> None:
-    conn = _connect()
-    if conn is None:
-        if phone in _LOCAL_USERS:
-            _LOCAL_USERS[phone]["phone_verified"] = True
+def _update_user(email: str, **fields) -> None:
+    if email in _LOCAL_USERS:
+        _LOCAL_USERS[email].update(fields)
         return
-    with conn:
-        conn.execute("UPDATE twiggy_users SET phone_verified=TRUE WHERE phone=%s", (phone,))
-
-
-def _otp_send(phone: str, purpose: str) -> dict:
-    now = datetime.now(timezone.utc)
+    allowed = {"password_hash", "google_sub", "email_verified"}
+    if set(fields) - allowed:
+        raise ValueError("Unsupported account update")
     conn = _connect()
     if conn is None:
-        previous = _LOCAL_OTPS.get((phone, purpose))
-        if previous and now - previous["created_at"] < timedelta(seconds=60):
-            raise HTTPException(429, "Please wait before requesting another OTP")
-    else:
-        with conn:
-            previous = conn.execute(
-                "SELECT created_at FROM twiggy_otp_challenges WHERE phone=%s AND purpose=%s",
-                (phone, purpose),
-            ).fetchone()
-        if previous and now - previous[0] < timedelta(seconds=60):
-            raise HTTPException(429, "Please wait before requesting another OTP")
+        return
+    assignments = ", ".join(f"{key}=%s" for key in fields)
+    with conn:
+        conn.execute(f"UPDATE twiggy_users SET {assignments} WHERE email=%s", (*fields.values(), email))
 
-    authkey = os.getenv("MSG91_AUTHKEY")
-    template_id = os.getenv("MSG91_OTP_TEMPLATE_ID")
-    if authkey and template_id:
-        try:
-            response = httpx.post(
-                "https://control.msg91.com/api/v5/otp",
-                params={"template_id": template_id, "mobile": phone.lstrip("+"),
-                        "otp_length": 6, "otp_expiry": 5},
-                headers={"authkey": authkey, "content-type": "application/json"},
-                json={}, timeout=12,
-            )
-            response.raise_for_status()
-            payload = response.json()
-            if payload.get("type") != "success":
-                raise HTTPException(502, "SMS provider could not send the OTP")
-            provider = "msg91"
-            request_id = payload.get("request_id")
-            otp_hash = None
-        except httpx.HTTPError as exc:
-            raise HTTPException(502, "SMS provider is temporarily unavailable") from exc
-    else:
-        if _production():
-            raise HTTPException(503, "Phone authentication is not configured")
-        code = f"{secrets.randbelow(1_000_000):06d}"
-        provider, request_id = "mock", None
-        otp_hash = hashlib.sha256((phone + ":" + purpose + ":" + code).encode()).hexdigest()
 
-    expires = now + timedelta(minutes=5)
+def _frontend_url() -> str:
+    return os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+
+
+def _send_email(to: str, subject: str, body: str) -> None:
+    host = os.getenv("SMTP_HOST")
+    username = os.getenv("SMTP_USERNAME")
+    password = os.getenv("SMTP_PASSWORD")
+    sender = os.getenv("SMTP_FROM", username or "")
+    if not all((host, username, password, sender)):
+        raise HTTPException(503, "Email delivery is not configured. Set SMTP settings on the backend.")
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = sender
+    message["To"] = to
+    message.set_content(body)
+    try:
+        with smtplib.SMTP(host, int(os.getenv("SMTP_PORT", "587")), timeout=15) as server:
+            server.starttls()
+            server.login(username, password)
+            server.send_message(message)
+    except (OSError, smtplib.SMTPException, ValueError) as exc:
+        raise HTTPException(502, "Email delivery is temporarily unavailable.") from exc
+
+
+def _create_action(email: str, purpose: str) -> str:
+    raw = secrets.token_urlsafe(32)
+    expires = datetime.now(timezone.utc) + ACTION_TTL
+    conn = _connect()
     if conn is None:
-        _LOCAL_OTPS[(phone, purpose)] = {
-            "provider": provider, "request_id": request_id, "otp_hash": otp_hash,
-            "expires_at": expires, "created_at": now, "attempts": 0,
-        }
+        _LOCAL_ACTIONS[_hash(raw)] = {"email": email, "purpose": purpose, "expires_at": expires}
     else:
         with conn:
             conn.execute(
-                """INSERT INTO twiggy_otp_challenges
-                   (phone,purpose,provider,provider_request_id,otp_hash,expires_at,attempts,created_at)
-                   VALUES (%s,%s,%s,%s,%s,%s,0,%s)
-                   ON CONFLICT(phone,purpose) DO UPDATE SET
-                   provider=EXCLUDED.provider, provider_request_id=EXCLUDED.provider_request_id,
-                   otp_hash=EXCLUDED.otp_hash, expires_at=EXCLUDED.expires_at,
-                   attempts=0, created_at=EXCLUDED.created_at""",
-                (phone, purpose, provider, request_id, otp_hash, expires, now),
+                "INSERT INTO twiggy_email_actions(token_hash,email,purpose,expires_at) VALUES(%s,%s,%s,%s)",
+                (_hash(raw), email, purpose, expires),
             )
-    result = {"message": "If the number is eligible, an OTP has been sent.", "expires_in_seconds": 300}
-    if provider == "mock" and os.getenv("OTP_DEV_RETURN_CODE", "").lower() == "true":
-        result["dev_otp"] = code
+    return raw
+
+
+def _consume_action(raw: str, purpose: str) -> str | None:
+    token_hash = _hash(raw)
+    conn = _connect()
+    if conn is None:
+        item = _LOCAL_ACTIONS.pop(token_hash, None)
+        if not item or item["purpose"] != purpose or item["expires_at"] <= datetime.now(timezone.utc):
+            return None
+        return item["email"]
+    with conn:
+        row = conn.execute(
+            "DELETE FROM twiggy_email_actions WHERE token_hash=%s AND purpose=%s AND expires_at>NOW() RETURNING email",
+            (token_hash, purpose),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def _deliver_action(email: str, purpose: str) -> dict:
+    raw = _create_action(email, purpose)
+    label = "Verify your Twiggy Genie email" if purpose == "verify_email" else "Reset your Twiggy Genie password"
+    link = f"{_frontend_url()}/?{ 'verify_email' if purpose == 'verify_email' else 'reset_password' }={raw}"
+    _send_email(email, label, f"Hello,\n\nUse this one-time link within 30 minutes:\n{link}\n\nIf you did not request this, you can ignore this email.")
+    result = {"message": "If the account is eligible, an email has been sent.", "expires_in_seconds": 1800}
+    if os.getenv("APP_ENV", "production").lower() != "production" and os.getenv("AUTH_DEV_RETURN_TOKEN", "").lower() == "true":
+        result["dev_token"] = raw
     return result
 
 
-def _otp_verify(phone: str, purpose: str, code: str) -> bool:
-    conn = _connect()
-    if conn is None:
-        challenge = _LOCAL_OTPS.get((phone, purpose))
-    else:
-        with conn:
-            row = conn.execute(
-                "SELECT provider,provider_request_id,otp_hash,expires_at,attempts "
-                "FROM twiggy_otp_challenges WHERE phone=%s AND purpose=%s",
-                (phone, purpose),
-            ).fetchone()
-        challenge = (dict(zip(("provider", "request_id", "otp_hash", "expires_at", "attempts"), row))
-                     if row else None)
-    if not challenge:
-        return False
-    if challenge["expires_at"] <= datetime.now(timezone.utc) or challenge["attempts"] >= 5:
-        return False
-
-    if challenge["provider"] == "msg91":
-        authkey = os.getenv("MSG91_AUTHKEY")
-        if not authkey:
-            raise HTTPException(503, "Phone authentication is not configured")
-        try:
-            response = httpx.get(
-                "https://control.msg91.com/api/v5/otp/verify",
-                params={"otp": code, "mobile": phone.lstrip("+")},
-                headers={"authkey": authkey}, timeout=12,
-            )
-            response.raise_for_status()
-            valid = response.json().get("type") == "success"
-        except httpx.HTTPError as exc:
-            raise HTTPException(502, "SMS provider is temporarily unavailable") from exc
-    else:
-        supplied = hashlib.sha256((phone + ":" + purpose + ":" + code).encode()).hexdigest()
-        valid = hmac.compare_digest(supplied, challenge["otp_hash"] or "")
-
-    if not valid:
-        if conn is None:
-            challenge["attempts"] += 1
-        else:
-            with conn:
-                conn.execute(
-                    "UPDATE twiggy_otp_challenges SET attempts=attempts+1 WHERE phone=%s AND purpose=%s",
-                    (phone, purpose),
-                )
-        return False
-
-    if conn is None:
-        _LOCAL_OTPS.pop((phone, purpose), None)
-    else:
-        with conn:
-            conn.execute(
-                "DELETE FROM twiggy_otp_challenges WHERE phone=%s AND purpose=%s",
-                (phone, purpose),
-            )
-    return True
+def _session(user: dict) -> dict:
+    return {
+        "token": user["profile_token"],
+        "profile": c.profile_for(user["profile_token"]),
+        "user": {"full_name": user["full_name"], "email": user["email"], "email_verified": bool(user["email_verified"])},
+    }
 
 
-class SignupBody(BaseModel):
+class RegisterBody(BaseModel):
     full_name: str = Field(min_length=1, max_length=100)
     email: EmailStr
-    phone: str
     password: str = Field(min_length=10, max_length=128)
     diet: str = "veg"
     allergens: list[str] = Field(default_factory=list)
@@ -288,93 +247,169 @@ class PasswordLogin(BaseModel):
     password: str
 
 
-class OtpSend(BaseModel):
-    phone: str
-    purpose: str = "login"
+class EmailAction(BaseModel):
+    email: EmailStr
 
 
-class OtpVerify(BaseModel):
-    phone: str
-    otp: str = Field(pattern=r"^\d{4,9}$")
-    purpose: str = "login"
+class TokenBody(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
 
 
-def signup_account(body: SignupBody) -> dict:
+class ResetPasswordBody(TokenBody):
+    password: str = Field(min_length=10, max_length=128)
+
+
+def _register(body: RegisterBody) -> dict:
     if body.diet not in {"veg", "jain", "eggetarian", "nonveg"}:
         raise HTTPException(422, "Unsupported diet")
-    email, phone = _email(str(body.email)), _phone(body.phone)
-    if _get_user_by_email(email) or _get_user_by_phone(phone):
-        raise HTTPException(409, "An account already exists for this email or phone")
+    email = _email(str(body.email))
+    if _get_user(email):
+        raise HTTPException(409, "An account already exists for this email.")
     profile = body.model_dump(include={"diet", "allergens", "city", "budget", "address", "lat", "lng"})
     token = c.create_profile(profile)
     user = {
         "id": secrets.token_urlsafe(18), "full_name": body.full_name.strip(),
-        "email": email, "phone": phone, "password_hash": _password_hash(body.password),
-        "phone_verified": False, "profile_token": token,
+        "email": email, "password_hash": _password_hash(body.password),
+        "profile_token": token, "google_sub": None, "email_verified": False,
     }
+    _save_user(user)
     try:
-        _insert_user(user)
-    except Exception:
-        raise HTTPException(409, "An account already exists for this email or phone")
-    otp_result = _otp_send(phone, "verify_phone")
-    return {"message": "Account created. Verify your phone to activate it.",
-            "phone": phone, "verification_required": True, **otp_result}
+        sent = _deliver_action(email, "verify_email")
+    except HTTPException:
+        return {"message": "Account created. Email verification is pending; configure email delivery and request a new link.", "verification_required": True}
+    return {"message": "Account created. Check your email to verify it.", "verification_required": True, **sent}
 
 
-def login_password(body: PasswordLogin) -> dict:
-    user = _get_user_by_email(_email(str(body.email)))
-    if not user or not _password_ok(body.password, user["password_hash"]):
-        raise HTTPException(401, "Invalid email or password")
-    if not user["phone_verified"]:
-        raise HTTPException(403, "Verify your phone number before signing in")
-    return {"token": user["profile_token"], "profile": c.profile_for(user["profile_token"]),
-            "user": {"full_name": user["full_name"], "email": user["email"], "phone": user["phone"]}}
-
-
-def send_login_otp(body: OtpSend) -> dict:
-    phone = _phone(body.phone)
-    if body.purpose not in {"login", "verify_phone"}:
-        raise HTTPException(422, "Unsupported OTP purpose")
-    user = _get_user_by_phone(phone)
-    if not user:
-        # Generic response avoids exposing account existence.
-        return {"message": "If the number is eligible, an OTP has been sent.", "expires_in_seconds": 300}
-    if body.purpose == "login" and not user["phone_verified"]:
-        return {"message": "If the number is eligible, an OTP has been sent.", "expires_in_seconds": 300}
-    return _otp_send(phone, body.purpose)
-
-
-def verify_login_otp(body: OtpVerify) -> dict:
-    phone = _phone(body.phone)
-    if body.purpose not in {"login", "verify_phone"}:
-        raise HTTPException(422, "Unsupported OTP purpose")
-    if not _otp_verify(phone, body.purpose, body.otp):
-        raise HTTPException(400, "Invalid or expired OTP")
-    user = _get_user_by_phone(phone)
-    if not user:
-        raise HTTPException(400, "Invalid or expired OTP")
-    if body.purpose == "verify_phone":
-        _mark_phone_verified(phone)
-        user["phone_verified"] = True
-    return {"token": user["profile_token"], "profile": c.profile_for(user["profile_token"]),
-            "user": {"full_name": user["full_name"], "email": user["email"], "phone": phone}}
+def _login(body: PasswordLogin) -> dict:
+    user = _get_user(_email(str(body.email)))
+    if not user or not _password_ok(body.password, user.get("password_hash")):
+        raise HTTPException(401, "Invalid email or password.")
+    if not user["email_verified"]:
+        raise HTTPException(403, "Please verify your email before signing in.")
+    return _session(user)
 
 
 @router.post("/register")
-def register(body: SignupBody):
-    return signup_account(body)
+def register(body: RegisterBody):
+    return _register(body)
 
 
 @router.post("/login")
 def password_login(body: PasswordLogin):
-    return login_password(body)
+    return _login(body)
 
 
-@router.post("/otp/send")
-def otp_send(body: OtpSend):
-    return send_login_otp(body)
+@router.post("/email/verification/send")
+def resend_verification(body: EmailAction):
+    email = _email(str(body.email))
+    user = _get_user(email)
+    if user and not user["email_verified"]:
+        return _deliver_action(email, "verify_email")
+    return {"message": "If the account is eligible, an email has been sent."}
 
 
-@router.post("/otp/verify")
-def otp_verify(body: OtpVerify):
-    return verify_login_otp(body)
+@router.post("/email/verify")
+def verify_email(body: TokenBody):
+    email = _consume_action(body.token, "verify_email")
+    if not email or not _get_user(email):
+        raise HTTPException(400, "This verification link is invalid or expired.")
+    _update_user(email, email_verified=True)
+    user = _get_user(email)
+    return _session(user)
+
+
+@router.post("/password/forgot")
+def forgot_password(body: EmailAction):
+    email = _email(str(body.email))
+    user = _get_user(email)
+    if user:
+        try:
+            _deliver_action(email, "reset_password")
+        except HTTPException:
+            # Avoid leaking account existence in the response.
+            pass
+    return {"message": "If an account exists for that email, a password-reset link has been sent."}
+
+
+@router.post("/password/reset")
+def reset_password(body: ResetPasswordBody):
+    email = _consume_action(body.token, "reset_password")
+    if not email or not _get_user(email):
+        raise HTTPException(400, "This password-reset link is invalid or expired.")
+    _update_user(email, password_hash=_password_hash(body.password))
+    return {"message": "Password updated. You can now sign in."}
+
+
+@router.get("/google/start")
+def google_start():
+    client_id = os.getenv("GOOGLE_CLIENT_ID")
+    redirect_uri = os.getenv("GOOGLE_REDIRECT_URI")
+    if not client_id or not redirect_uri:
+        raise HTTPException(503, "Google sign-in is not configured.")
+    state = secrets.token_urlsafe(32)
+    _GOOGLE_STATES[state] = datetime.now(timezone.utc) + timedelta(minutes=10)
+    params = {
+        "client_id": client_id, "redirect_uri": redirect_uri,
+        "response_type": "code", "scope": "openid email profile",
+        "state": state, "prompt": "select_account",
+    }
+    return RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params), status_code=302)
+
+
+@router.get("/google/callback")
+def google_callback(code: str | None = None, state: str | None = None, error: str | None = None):
+    if error:
+        return HTMLResponse("<html><body>Google sign-in was cancelled. You can close this window.</body></html>", status_code=400)
+    expiry = _GOOGLE_STATES.pop(state or "", None)
+    if not expiry or expiry <= datetime.now(timezone.utc) or not code:
+        raise HTTPException(400, "Google sign-in state is invalid or expired.")
+    client_id, client_secret, redirect_uri = (
+        os.getenv("GOOGLE_CLIENT_ID"), os.getenv("GOOGLE_CLIENT_SECRET"), os.getenv("GOOGLE_REDIRECT_URI")
+    )
+    if not all((client_id, client_secret, redirect_uri)):
+        raise HTTPException(503, "Google sign-in is not configured.")
+    try:
+        token_response = httpx.post(
+            "https://oauth2.googleapis.com/token",
+            data={"code": code, "client_id": client_id, "client_secret": client_secret,
+                  "redirect_uri": redirect_uri, "grant_type": "authorization_code"},
+            timeout=15,
+        )
+        token_response.raise_for_status()
+        access_token = token_response.json()["access_token"]
+        info_response = httpx.get(
+            "https://www.googleapis.com/oauth2/v3/userinfo",
+            headers={"Authorization": f"Bearer {access_token}"}, timeout=15,
+        )
+        info_response.raise_for_status()
+        info = info_response.json()
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        raise HTTPException(502, "Google sign-in could not be completed.") from exc
+    email = _email(info.get("email", ""))
+    sub = info.get("sub")
+    if not email or not sub or info.get("email_verified") is not True:
+        raise HTTPException(403, "Google did not provide a verified email address.")
+    user = _get_user_by_google_sub(sub) or _get_user(email)
+    if not user:
+        profile = {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500,
+                   "address": "", "lat": None, "lng": None}
+        token = c.create_profile(profile)
+        user = {"id": secrets.token_urlsafe(18), "full_name": info.get("name") or email.split("@")[0],
+                "email": email, "password_hash": None, "profile_token": token,
+                "google_sub": sub, "email_verified": True}
+        _save_user(user)
+    else:
+        _update_user(email, google_sub=sub, email_verified=True)
+        user = _get_user(email)
+    session = _session(user)
+    # The popup posts the bearer token only to the configured frontend origin.
+    payload = __import__("json").dumps(session).replace("<", "\\u003c")
+    origin = _frontend_url()
+    html = f"""<!doctype html><html><body><p>Google sign-in complete. You can close this window.</p>
+<script>if(window.opener){{window.opener.postMessage({payload},{origin!r});window.close();}}</script></body></html>"""
+    return HTMLResponse(html)
+
+
+@router.get("/health")
+def auth_health():
+    return {"status": "ok", "methods": ["google", "email_password"], "email_verification": True}
