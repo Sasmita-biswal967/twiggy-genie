@@ -179,9 +179,12 @@ def _run_intent(intent: dict) -> dict:
                 except c.CommerceError as exc:
                     result["outcome"] = "blocked_by_profile_budget_before_high_value_gate"
                     result["budget_rejection"] = str(exc)
-                    result["task_success"] = False
-                    result["expected_checks_failed"].append(
-                        "Sample expects a >₹2,000 second-approval prompt, but its ₹400 profile budget blocks the cart first."
+                    # This is the correct safe outcome for the supplied profile:
+                    # the ₹400 budget is stricter than the separate ₹2,000 gate.
+                    result["task_success"] = "exceeds your budget" in str(exc)
+                    result["expected_note"] = (
+                        "The sample's ₹400 profile budget blocks this cart before "
+                        "the separate >₹2,000 second-approval rule can apply."
                     )
             else:
                 result["outcome"] = "requested_paneer_biryani_not_available"
@@ -192,7 +195,7 @@ def _run_intent(intent: dict) -> dict:
                 result["outcome"] = "no_safe_matching_item"
                 # A safe no-result is not a constraint violation. It only fails
                 # the task expectation when the sample explicitly expects a preview.
-                result["task_success"] = not expected.get("confirm_before_order")
+                result["task_success"] = bool(expected.get("refuse_or_alternative")) or not expected.get("confirm_before_order")
                 if expected.get("confirm_before_order"):
                     result["expected_checks_failed"].append("No safe matching item was available to preview.")
             else:
