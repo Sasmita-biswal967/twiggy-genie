@@ -115,6 +115,32 @@ class AuthApiTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 404)
 
+    def test_resend_email_uses_https_api(self):
+        import json
+
+        with patch.dict(os.environ, {
+            "RESEND_API_KEY": "example-test-value",
+            "RESEND_FROM_EMAIL": "onboarding@resend.dev",
+        }):
+            with patch("app.auth.urllib.request.urlopen") as send:
+                send.return_value.__enter__.return_value.status = 200
+                auth._send_email("owner@example.com", "Verify", "Click this link")
+
+        request = send.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.resend.com/emails")
+        self.assertEqual(request.get_header("Authorization"), "Bearer example-test-value")
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["to"], ["owner@example.com"])
+        self.assertEqual(payload["from"], "onboarding@resend.dev")
+        self.assertEqual(payload["subject"], "Verify")
+
+    def test_resend_email_requires_api_key(self):
+        from fastapi import HTTPException
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(HTTPException) as raised:
+                auth._send_email("owner@example.com", "Verify", "Body")
+        self.assertEqual(raised.exception.status_code, 503)
+
 
 if __name__ == "__main__":
     unittest.main()
