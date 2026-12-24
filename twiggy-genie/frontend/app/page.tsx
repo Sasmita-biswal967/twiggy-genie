@@ -144,11 +144,24 @@ export default function Home() {
     finally { setBusy(false); }
   }
 
+  async function resendVerification() {
+    setBusy(true);
+    try {
+      const data = await request('/api/auth/email/verification/send', { email });
+      setNotice(data.message || 'If the account is eligible, a verification email has been sent.');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not resend verification email'); }
+    finally { setBusy(false); }
+  }
+
   async function forgotPassword(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     try {
       const data = await request('/api/auth/password/forgot', { email });
+      if (data.dev_token) {
+        setActionToken(data.dev_token);
+        setAuthMode('reset');
+      }
       setNotice(data.message || 'If an account exists, a reset link has been sent.');
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not request password reset'); }
     finally { setBusy(false); }
@@ -262,6 +275,7 @@ export default function Home() {
           </>}
           <button className="primary-btn profile-submit" type="submit" disabled={busy}>{busy?'Please wait…':authMode==='register'?'Create account':authMode==='login'?'Sign in':authMode==='forgot'?'Send reset link':authMode==='reset'?'Update password':'Verify email'} <span>↗</span></button>
           {authMode==='login'&&<button type="button" className="primary-btn profile-submit" onClick={startGoogleSignIn}>Continue with Google <span>↗</span></button>}
+          {authMode==='verify'&&<button type="button" className="primary-btn profile-submit" onClick={resendVerification} disabled={busy}>Resend verification email <span>↗</span></button>}
           <div className="privacy-note">{notice || 'Your account and food preferences stay linked to your profile.'}</div>
           <div className="privacy-note">
             {authMode!=='register'&&<button type="button" onClick={()=>{setAuthMode('register');setNotice('');}}>Create account</button>}
