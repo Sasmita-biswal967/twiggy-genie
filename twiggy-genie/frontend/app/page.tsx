@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const API = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '');
-type Profile = { diet: string; city: string; allergens: string[]; budget: number };
+type Profile = { diet: string; city: string; allergens: string[]; budget: number; address: string; lat: number | null; lng: number | null };
 type Restaurant = { id: string; name: string; city: string; cuisine: string; rating: number; is_open: boolean; price_band: number; eta_minutes: number };
 type Dish = { id: string; name: string; price: number; rating: number; spice_level: number; allergens: string[]; veg_type: string; jain_friendly: boolean; eta_minutes: number };
 type CartItem = { dish_id: string; name: string; restaurant: string; quantity: number; unit_price: number; line_total: number };
@@ -27,7 +27,9 @@ export default function Home() {
   const [showPassword, setShowPassword] = useState(false);
   const [resetPasswordValue, setResetPasswordValue] = useState('');
   const [actionToken, setActionToken] = useState('');
-  const [profile, setProfile] = useState<Profile>({ diet: 'veg', city: 'Bengaluru', allergens: [], budget: 500 });
+  const [profile, setProfile] = useState<Profile>({ diet: 'veg', city: 'Bengaluru', allergens: [], budget: 500, address: '', lat: null, lng: null });
+  const [profileDraft, setProfileDraft] = useState<Profile>({ diet: 'veg', city: 'Bengaluru', allergens: [], budget: 500, address: '', lat: null, lng: null });
+  const [savingProfile, setSavingProfile] = useState(false);
   const [allergenInput, setAllergenInput] = useState('');
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [selectedCuisine, setSelectedCuisine] = useState('All');
@@ -45,14 +47,14 @@ export default function Home() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [highValueApproved, setHighValueApproved] = useState(false);
   const [notice, setNotice] = useState('');
-  const [activeTab, setActiveTab] = useState<'discover' | 'genie' | 'orders'>('discover');
+  const [activeTab, setActiveTab] = useState<'discover' | 'genie' | 'orders' | 'settings'>('discover');
   const [orders, setOrders] = useState<Order[]>([]);
   const [chatConfirmation, setChatConfirmation] = useState<ChatConfirmation | null>(null);
   const [trackingBusy, setTrackingBusy] = useState(false);
 
-  const request = useCallback(async (path: string, body?: unknown, extraHeaders: Record<string, string> = {}) => {
+  const request = useCallback(async (path: string, body?: unknown, extraHeaders: Record<string, string> = {}, methodOverride?: string) => {
     const response = await fetch(API + path, {
-      method: body === undefined ? 'GET' : 'POST',
+      method: methodOverride || (body === undefined ? 'GET' : 'POST'),
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extraHeaders },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -86,7 +88,18 @@ export default function Home() {
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not load order history'); }
   }, [request, token]);
 
-  useEffect(() => { if (token) { void refreshCart(); void loadRestaurants(); void loadOrders(); } }, [token, refreshCart, loadRestaurants, loadOrders]);
+  useEffect(() => {
+    if (!token) return;
+    void refreshCart(); void loadRestaurants(); void loadOrders();
+    void request('/api/profile').then((data: Profile) => {
+      const next = { ...data, allergens: data.allergens || [], address: data.address || '', lat: data.lat ?? null, lng: data.lng ?? null };
+      setProfile(next); setProfileDraft(next);
+    }).catch(() => {
+      window.localStorage.removeItem('twiggy-token');
+      setToken('');
+      setNotice('Your saved session expired. Please sign in again.');
+    });
+  }, [token, refreshCart, loadRestaurants, loadOrders, request]);
 
   const refreshOrder = useCallback(async (orderId: string) => {
     if (!token) return;
@@ -116,13 +129,16 @@ export default function Home() {
 
   function acceptSession(data: any) {
     setToken(data.token);
-    if (data.profile) setProfile(p => ({
-      ...p,
-      diet: data.profile.diet || p.diet,
-      city: data.profile.city || p.city,
-      allergens: data.profile.allergens || p.allergens,
-      budget: data.profile.budget || p.budget,
-    }));
+    window.localStorage.setItem('twiggy-token', data.token);
+    if (data.profile) {
+      const next: Profile = {
+        diet: data.profile.diet || 'veg', city: data.profile.city || 'Bengaluru',
+        allergens: data.profile.allergens || [], budget: data.profile.budget || 500,
+        address: data.profile.address || '', lat: data.profile.lat ?? null, lng: data.profile.lng ?? null,
+      };
+      setProfile(next);
+      setProfileDraft(next);
+    }
     setNotice('');
   }
 
@@ -149,6 +165,11 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    const savedToken = window.localStorage.getItem('twiggy-token');
+    if (savedToken) setToken(savedToken);
+  }, []);
+
+  useEffect(() => {
     const savedTheme = window.localStorage.getItem('twiggy-theme');
     const initialTheme = savedTheme === 'dark' ? 'dark' : 'light';
     setTheme(initialTheme);
@@ -171,6 +192,26 @@ export default function Home() {
     window.addEventListener('message', onGoogleMessage);
     return () => window.removeEventListener('message', onGoogleMessage);
   }, []);
+
+  async function saveProfile(event: FormEvent) {
+    event.preventDefault();
+    setSavingProfile(true);
+    setNotice('');
+    try {
+      const updated = await request('/api/profile', profileDraft, {}, 'PATCH');
+      const next: Profile = { ...updated, allergens: updated.allergens || [], address: updated.address || '', lat: updated.lat ?? null, lng: updated.lng ?? null };
+      setProfile(next); setProfileDraft(next);
+      setNotice('Your preferences have been updated. Genie will use them from now on.');
+      await loadRestaurants();
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not save preferences'); }
+    finally { setSavingProfile(false); }
+  }
+
+  function signOut() {
+    window.localStorage.removeItem('twiggy-token');
+    setToken(''); setCart(null); setPreview(null); setOrders([]);
+    setAuthMode('login'); setNotice('You have been signed out.');
+  }
 
   async function registerAccount(event: FormEvent) {
     event.preventDefault();
@@ -379,6 +420,7 @@ export default function Home() {
             <label htmlFor="password">Password <small>minimum 10 characters</small></label><div className="password-field"><input id="password" type={showPassword?'text':'password'} autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={10} required /><button type="button" className="password-visibility" onClick={()=>setShowPassword(v=>!v)} aria-label={showPassword?'Hide password':'Show password'} title={showPassword?'Hide password':'Show password'}>{showPassword?'Hide':'Show'}</button></div>
             <label>How do you eat?</label><div className="diet-options">{[{value:'veg',label:'Veg',icon:'🥬'},{value:'jain',label:'Jain',icon:'🌿'},{value:'eggetarian',label:'Egg',icon:'🥚'},{value:'nonveg',label:'Non-veg',icon:'🍗'}].map(x=><button type="button" key={x.value} className={profile.diet===x.value?'selected':''} onClick={()=>setProfile(p=>({...p,diet:x.value}))}><span>{x.icon}</span>{x.label}</button>)}</div>
             <div className="form-grid"><div><label htmlFor="city">Your city</label><select id="city" value={profile.city} onChange={e=>setProfile(p=>({...p,city:e.target.value}))}>{['Bengaluru','Mumbai','Delhi','Hyderabad','Chennai','Pune'].map(x=><option key={x}>{x}</option>)}</select></div><div><label htmlFor="budget">Budget per order</label><div className="input-prefix"><span>₹</span><input id="budget" type="number" min="1" max="100000" value={profile.budget} onChange={e=>setProfile(p=>({...p,budget:Number(e.target.value)}))} required /></div></div></div>
+            <label htmlFor="address">Delivery address <small>optional</small></label><input id="address" value={profile.address} onChange={e=>setProfile(p=>({...p,address:e.target.value}))} maxLength={500} placeholder="House / street / area" />
             <label htmlFor="allergens">Avoid ingredients <small>optional · comma separated</small></label><input id="allergens" value={allergenInput} onChange={e=>setAllergenInput(e.target.value)} placeholder="e.g. peanuts, dairy" />
           </> : authMode==='login' || authMode==='forgot' ? <>
             <label htmlFor="email">Email address</label><input id="email" type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required />
@@ -402,12 +444,12 @@ export default function Home() {
 
   return (
     <main className="app-page">
-      <header className="app-topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><div className="delivery-location"><span className="location-pin">⌖</span><div><small>DELIVERING IN</small><b>{profile.city}</b></div></div><div className="top-actions"><button type="button" className="theme-toggle app-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}><span aria-hidden="true">{theme === 'light' ? '☾' : '☀'}</span><span>{theme === 'light' ? 'Dark' : 'Light'}</span></button><span className="secure-pill"><i /> Profile protected</span><button className="avatar-button" onClick={()=>{setToken('');setCart(null);setPreview(null);setAuthMode('login');}}>S</button></div></header>
+      <header className="app-topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><div className="delivery-location"><span className="location-pin">⌖</span><div><small>DELIVERING IN</small><b>{profile.city}</b></div></div><div className="top-actions"><button type="button" className="theme-toggle app-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}><span aria-hidden="true">{theme === 'light' ? '☾' : '☀'}</span><span>{theme === 'light' ? 'Dark' : 'Light'}</span></button><span className="secure-pill"><i /> Profile protected</span><button className="avatar-button" onClick={signOut} aria-label="Sign out" title="Sign out">S</button></div></header>
       <div className="app-shell">
-        <aside className="left-rail"><div className="rail-label">YOUR SPACE</div><button className={activeTab==='discover'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('discover')}><span>⌂</span> Discover</button><button className={activeTab==='genie'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('genie')}><span>✳</span> Ask Genie</button><button className={activeTab==='orders'?'rail-link active':'rail-link'} onClick={()=>{setActiveTab('orders');for(const order of orders)void refreshOrder(order.order_id);}}><span>▤</span> Orders <small className="orders-count">{orders.length}</small></button><div className="rail-divider" /><div className="rail-label">YOUR PREFERENCES</div><div className="preference-card"><span className="preference-icon">♧</span><div><b>{profile.diet}</b><small>Diet preference</small></div><span className="preference-check">✓</span></div><div className="preference-card"><span className="preference-icon">₹</span><div><b>{money(profile.budget)}</b><small>Order budget</small></div></div><div className="preference-card"><span className="preference-icon">⌖</span><div><b>{profile.city}</b><small>Delivery city</small></div></div><div className="rail-tip"><span>✦ GENIE TIP</span><p>Tell Genie your mood, budget or craving. It’ll find a match.</p><button onClick={()=>sendMessage('Recommend a highly rated meal within my budget.')}>Find my next meal ↗</button></div></aside>
+        <aside className="left-rail"><div className="rail-label">YOUR SPACE</div><button className={activeTab==='discover'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('discover')}><span>⌂</span> Discover</button><button className={activeTab==='genie'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('genie')}><span>✳</span> Ask Genie</button><button className={activeTab==='orders'?'rail-link active':'rail-link'} onClick={()=>{setActiveTab('orders');for(const order of orders)void refreshOrder(order.order_id);}}><span>▤</span> Orders <small className="orders-count">{orders.length}</small></button><button className={activeTab==='settings'?'rail-link active':'rail-link'} onClick={()=>{setProfileDraft(profile);setActiveTab('settings');}}><span>⚙</span> Profile & preferences</button><div className="rail-divider" /><div className="rail-label">YOUR PREFERENCES</div><div className="preference-card"><span className="preference-icon">♧</span><div><b>{profile.diet}</b><small>Diet preference</small></div><span className="preference-check">✓</span></div><div className="preference-card"><span className="preference-icon">₹</span><div><b>{money(profile.budget)}</b><small>Order budget</small></div></div><div className="preference-card"><span className="preference-icon">⌖</span><div><b>{profile.city}</b><small>Delivery city</small></div></div><div className="rail-tip"><span>✦ GENIE TIP</span><p>Tell Genie your mood, budget or craving. It’ll find a match.</p><button onClick={()=>sendMessage('Recommend a highly rated meal within my budget.')}>Find my next meal ↗</button></div></aside>
 
         <section className="main-content">
-          <div className="mobile-tabs"><button className={activeTab==='discover'?'active':''} onClick={()=>setActiveTab('discover')}>Discover</button><button className={activeTab==='genie'?'active':''} onClick={()=>setActiveTab('genie')}>Ask Genie</button><button className={activeTab==='orders'?'active':''} onClick={()=>{setActiveTab('orders');for(const order of orders)void refreshOrder(order.order_id);}}>Orders ({orders.length})</button></div>
+          <div className="mobile-tabs"><button className={activeTab==='discover'?'active':''} onClick={()=>setActiveTab('discover')}>Discover</button><button className={activeTab==='genie'?'active':''} onClick={()=>setActiveTab('genie')}>Ask Genie</button><button className={activeTab==='orders'?'active':''} onClick={()=>{setActiveTab('orders');for(const order of orders)void refreshOrder(order.order_id);}}>Orders ({orders.length})</button><button className={activeTab==='settings'?'active':''} onClick={()=>{setProfileDraft(profile);setActiveTab('settings');}}>Preferences</button></div>
           {activeTab==='discover' ? <>
             <div className="greeting-row"><div><span className="eyebrow"><i /> YOUR PERSONAL FOOD DESK</span><h1>What sounds <em>good</em> today?</h1><p>Handpicked possibilities, filtered around your preferences.</p></div><div className="date-chip">✧ CURATED FOR YOU</div></div>
             <div className="feature-banner"><div className="banner-copy"><span>THE GENIE EDIT · TODAY’S MOOD</span><h2>A little comfort.<br /><em>A lot of flavour.</em></h2><p>Let your cravings lead. We’ll handle the thoughtful filtering.</p><button onClick={()=>sendMessage('Find me a comforting, highly rated meal within my budget.')}>Ask Genie to explore <span>↗</span></button></div><div className="banner-food"><div className="banner-food-plate">🍛</div><span className="floating-note note-top">✦ Smart picks</span><span className="floating-note note-bottom">♥ Made for your mood</span></div></div>
@@ -416,7 +458,22 @@ export default function Home() {
             <div className="section-heading restaurant-heading"><div><span className="eyebrow">GOOD PLACES, GOOD PLATES</span><h2>Restaurants around you <span className="result-count">{visibleRestaurants.length}</span></h2></div><span className="sort-note">Open places appear first · Top rated</span></div>
             {loadingRestaurants ? <div className="loading-state">Finding your local favourites…</div> : visibleRestaurants.length===0 ? <div className="empty-state">No restaurants match this search. Try another cuisine or search.</div> : <div className="restaurant-grid">{visibleRestaurants.slice(0,12).map((r,i)=><article className="restaurant-card" key={r.id}><button className="restaurant-visual" onClick={()=>openMenu(r)} aria-label={`View ${r.name} menu`}><div className={`food-art art-${i%6}`}><span>{['🍛','🥘','🍜','🥗','🥞','🍲'][i%6]}</span></div><span className={r.is_open?'open-badge':'closed-badge'}>{r.is_open?'● OPEN':'CLOSED'}</span><span className="rating-badge">★ {r.rating.toFixed(1)}</span></button><div className="restaurant-info"><div><h3>{r.name}</h3><p>{r.cuisine} · {r.city}</p></div><span className="price-band">{'₹'.repeat(Math.max(1,Math.min(3,r.price_band)))}</span></div><div className="restaurant-meta"><span>◷ {r.eta_minutes} min</span><span>Preference checked ✓</span></div><button className="view-menu" disabled={!r.is_open} onClick={()=>openMenu(r)}>{r.is_open?'Explore menu':'Currently unavailable'} <span>→</span></button></article>)}</div>}
             {visibleRestaurants.length>12&&<p className="more-note">Showing 12 of {visibleRestaurants.length} matches. Refine your search to discover more.</p>}
-          </> : activeTab==='genie' ? <section className="genie-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR AI FOOD CONCIERGE</span><h1>Talk cravings.<br /><em>Meet your match.</em></h1><p>Genie searches your city, checks your food preferences and helps you build your cart.</p></div><div className="chat-card"><div className="chat-card-head"><div className="genie-avatar">✳</div><div><b>Genie Assistant</b><small><i /> Connected to Twiggy commerce</small></div><span className="powered-by">GEMINI · LIVE</span></div><div className="chat-messages">{messages.map((m,i)=><div className={`chat-message ${m.role}`} key={i}><div className="chat-face">{m.role==='assistant'?'✳':'S'}</div><div className="chat-message-body"><div className="chat-bubble">{m.text}</div>{m.trace?.length? <div className="trace-list"><span>TOOL ACTIVITY</span>{m.trace.map((t,j)=><b key={t+j}>✓ {t.replaceAll('_',' ')}</b>)}</div>:null}</div></div>)}{busy&&<div className="thinking"><span /><span /><span /> Genie is thinking through the options…</div>}</div><div className="suggested-prompts">{quickPrompts.map(p=><button key={p} onClick={()=>sendMessage(p)} disabled={busy}>{p}</button>)}</div><form className="chat-compose" onSubmit={e=>{e.preventDefault();void sendMessage();}}><input value={input} onChange={e=>setInput(e.target.value)} placeholder="Tell Genie what you're craving…" disabled={busy}/><button disabled={busy||!input.trim()} aria-label="Send message">↗</button></form><div className="chat-footnote">Genie can suggest and prepare your order. You approve every checkout.</div></div></section> : <section className="orders-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR ORDERS</span><h1>Every order,<br /><em>in the loop.</em></h1><p>Track live progress, review your order and cancel while it is still eligible.</p></div>{orders.length===0?<div className="orders-empty"><div>▤</div><b>No orders in this session yet</b><p>Once you place an order, it will appear here with its live status. Orders placed before this tracking view was added are not automatically imported.</p><button onClick={()=>setActiveTab('discover')}>Discover restaurants ↗</button></div>:<div className="orders-list">{orders.map(order=>{const stages=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'];const current=stages.indexOf(order.status);return <article className="tracked-order" key={order.order_id}><div className="tracked-order-head"><div><span className="eyebrow">ORDER CONFIRMED</span><h2>{order.order_id}</h2><small>{order.created_at?new Date(order.created_at).toLocaleString():'Just placed'}</small></div><span className={`status-pill ${order.status==='DELIVERED'?'complete':order.status==='CANCELLED'?'cancelled':''}`}>{order.status.replaceAll('_',' ')}</span></div><div className="order-progress">{stages.map((stage,index)=><div className={`order-stage ${current>=index?'reached':''}`} key={stage}><span>{current>index?'✓':index+1}</span><small>{stage.replaceAll('_',' ')}</small></div>)}</div>{order.status==='CANCELLED'?<p className="order-status-note">This order has been cancelled.</p>:order.status==='DELIVERED'?<p className="order-status-note">Your order has been delivered. Enjoy!</p>:<p className="order-status-note">{order.status==='PLACED'?'Waiting for restaurant acceptance.':order.status==='ACCEPTED'?'The restaurant has accepted your order.':order.status==='PREPARING'?'Your food is being prepared.':'Your order is on its way.'}</p>}<div className="tracked-order-meta"><span>Total <b>{money(order.total ?? order.cart?.total ?? 0)}</b></span><span>ETA <b>{order.eta_minutes ?? order.cart?.eta_minutes ?? '—'} min</b></span><button disabled={trackingBusy} onClick={()=>void refreshOrder(order.order_id)}>↻ Refresh status</button></div>{['PLACED','ACCEPTED'].includes(order.status)&&<button className="cancel-order-btn" disabled={trackingBusy} onClick={()=>void cancelOrder(order.order_id)}>Cancel order</button>}</article>})}</div>}</section>}
+          </> : activeTab==='genie' ? <section className="genie-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR AI FOOD CONCIERGE</span><h1>Talk cravings.<br /><em>Meet your match.</em></h1><p>Genie searches your city, checks your food preferences and helps you build your cart.</p></div><div className="chat-card"><div className="chat-card-head"><div className="genie-avatar">✳</div><div><b>Genie Assistant</b><small><i /> Connected to Twiggy commerce</small></div><span className="powered-by">GEMINI · LIVE</span></div><div className="chat-messages">{messages.map((m,i)=><div className={`chat-message ${m.role}`} key={i}><div className="chat-face">{m.role==='assistant'?'✳':'S'}</div><div className="chat-message-body"><div className="chat-bubble">{m.text}</div>{m.trace?.length? <div className="trace-list"><span>TOOL ACTIVITY</span>{m.trace.map((t,j)=><b key={t+j}>✓ {t.replaceAll('_',' ')}</b>)}</div>:null}</div></div>)}{busy&&<div className="thinking"><span /><span /><span /> Genie is thinking through the options…</div>}</div><div className="suggested-prompts">{quickPrompts.map(p=><button key={p} onClick={()=>sendMessage(p)} disabled={busy}>{p}</button>)}</div><form className="chat-compose" onSubmit={e=>{e.preventDefault();void sendMessage();}}><input value={input} onChange={e=>setInput(e.target.value)} placeholder="Tell Genie what you're craving…" disabled={busy}/><button disabled={busy||!input.trim()} aria-label="Send message">↗</button></form><div className="chat-footnote">Genie can suggest and prepare your order. You approve every checkout.</div></div></section> : <section className="orders-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR ORDERS</span><h1>Every order,<br /><em>in the loop.</em></h1><p>Track live progress, review your order and cancel while it is still eligible.</p></div>{orders.length===0?<div className="orders-empty"><div>▤</div><b>No orders in this session yet</b><p>Once you place an order, it will appear here with its live status. Orders placed before this tracking view was added are not automatically imported.</p><button onClick={()=>setActiveTab('discover')}>Discover restaurants ↗</button></div>:<div className="orders-list">{orders.map(order=>{const stages=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'];const current=stages.indexOf(order.status);return <article className="tracked-order" key={order.order_id}><div className="tracked-order-head"><div><span className="eyebrow">ORDER CONFIRMED</span><h2>{order.order_id}</h2><small>{order.created_at?new Date(order.created_at).toLocaleString():'Just placed'}</small></div><span className={`status-pill ${order.status==='DELIVERED'?'complete':order.status==='CANCELLED'?'cancelled':''}`}>{order.status.replaceAll('_',' ')}</span></div><div className="order-progress">{stages.map((stage,index)=><div className={`order-stage ${current>=index?'reached':''}`} key={stage}><span>{current>index?'✓':index+1}</span><small>{stage.replaceAll('_',' ')}</small></div>)}</div>{order.status==='CANCELLED'?<p className="order-status-note">This order has been cancelled.</p>:order.status==='DELIVERED'?<p className="order-status-note">Your order has been delivered. Enjoy!</p>:<p className="order-status-note">{order.status==='PLACED'?'Waiting for restaurant acceptance.':order.status==='ACCEPTED'?'The restaurant has accepted your order.':order.status==='PREPARING'?'Your food is being prepared.':'Your order is on its way.'}</p>}<div className="tracked-order-meta"><span>Total <b>{money(order.total ?? order.cart?.total ?? 0)}</b></span><span>ETA <b>{order.eta_minutes ?? order.cart?.eta_minutes ?? '—'} min</b></span><button disabled={trackingBusy} onClick={()=>void refreshOrder(order.order_id)}>↻ Refresh status</button></div>{['PLACED','ACCEPTED'].includes(order.status)&&<button className="cancel-order-btn" disabled={trackingBusy} onClick={()=>void cancelOrder(order.order_id)}>Cancel order</button>}</article>})}</div>}</section> : <section className="settings-workspace">
+            <div className="genie-heading"><span className="eyebrow"><i /> YOUR ACCOUNT SETTINGS</span><h1>Your food,<br /><em>your preferences.</em></h1><p>Update these any time. Genie and checkout will use your latest saved choices.</p></div>
+            <form className="settings-card" onSubmit={saveProfile}>
+              <div className="settings-section-title"><div><span className="eyebrow">FOOD & SAFETY</span><h2>How you like to eat</h2></div><span className="settings-symbol">🥗</span></div>
+              <label htmlFor="pref-diet">Diet preference</label><select id="pref-diet" value={profileDraft.diet} onChange={e=>setProfileDraft(p=>({...p,diet:e.target.value}))}><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option></select>
+              <label htmlFor="pref-allergens">Allergies / ingredients to avoid <small>comma separated</small></label><input id="pref-allergens" value={profileDraft.allergens.join(', ')} onChange={e=>setProfileDraft(p=>({...p,allergens:e.target.value.split(',').map(x=>x.trim()).filter(Boolean)}))} placeholder="e.g. peanuts, dairy, gluten" />
+              <div className="settings-divider" />
+              <div className="settings-section-title"><div><span className="eyebrow">BUDGET & DELIVERY</span><h2>Where to deliver</h2></div><span className="settings-symbol">⌖</span></div>
+              <div className="settings-grid"><div><label htmlFor="pref-city">City</label><input id="pref-city" value={profileDraft.city} onChange={e=>setProfileDraft(p=>({...p,city:e.target.value}))} required maxLength={100} /></div><div><label htmlFor="pref-budget">Maximum order budget</label><div className="input-prefix"><span>₹</span><input id="pref-budget" type="number" min="1" max="100000" value={profileDraft.budget} onChange={e=>setProfileDraft(p=>({...p,budget:Number(e.target.value)}))} required /></div></div></div>
+              <label htmlFor="pref-address">Delivery address</label><input id="pref-address" value={profileDraft.address} onChange={e=>setProfileDraft(p=>({...p,address:e.target.value}))} maxLength={500} placeholder="House number, street, area" />
+              <p className="settings-help">Optional coordinates improve the estimated travel time. Enter both or leave both blank.</p>
+              <div className="settings-grid"><div><label htmlFor="pref-lat">Latitude</label><input id="pref-lat" type="number" step="any" min="-90" max="90" value={profileDraft.lat ?? ''} onChange={e=>setProfileDraft(p=>({...p,lat:e.target.value===''?null:Number(e.target.value)}))} /></div><div><label htmlFor="pref-lng">Longitude</label><input id="pref-lng" type="number" step="any" min="-180" max="180" value={profileDraft.lng ?? ''} onChange={e=>setProfileDraft(p=>({...p,lng:e.target.value===''?null:Number(e.target.value)}))} /></div></div>
+              <div className="settings-actions"><button className="primary-btn" type="submit" disabled={savingProfile}>{savingProfile?'Saving…':'Save preferences'} <span>↗</span></button><button type="button" className="text-btn" onClick={()=>setProfileDraft(profile)} disabled={savingProfile}>Discard changes</button></div>
+              {notice&&<p className="settings-notice" role="status">{notice}</p>}
+            </form>
+          </section>}
         </section>
 
         <aside className="right-rail"><div className="cart-panel"><div className="cart-title"><div><span className="eyebrow">READY WHEN YOU ARE</span><h2>Your basket <span>{itemCount}</span></h2></div><div className="basket-icon">⌑</div></div>{!cart||cart.empty?<div className="cart-empty"><div>🛍️</div><b>Your basket is open</b><p>Add a dish from a menu or ask Genie to find something delicious.</p><button onClick={()=>setActiveTab('genie')}>Ask Genie ↗</button></div>:<><div className="basket-items">{cart.items.map(item=><div className="basket-item" key={item.dish_id}><div className="basket-thumb">🍽</div><div className="basket-item-copy"><b>{item.name}</b><small>{item.restaurant}</small><span>{money(item.unit_price)} each</span><div className="basket-quantity"><button type="button" aria-label={`Decrease ${item.name} quantity`} title="Decrease quantity" disabled={cartBusy} onClick={()=>void changeCartQuantity(item, item.quantity - 1)}>−</button><span>{item.quantity}</span><button type="button" aria-label={`Increase ${item.name} quantity`} title="Increase quantity" disabled={cartBusy || item.quantity >= 50} onClick={()=>void changeCartQuantity(item, item.quantity + 1)}>+</button><button type="button" className="basket-remove" disabled={cartBusy} onClick={()=>void changeCartQuantity(item, 0)}>Remove</button></div></div><strong>{money(item.line_total)}</strong></div>)}</div><div className="basket-summary"><div><span>Item total</span><b>{money(cart.total)}</b></div><div><span>Delivery estimate</span><b>{cart.eta_minutes ?? '—'} min</b></div><div className="basket-total"><span>To pay</span><b>{money(cart.total)}</b></div><button className="checkout-btn" disabled={cartBusy || busy} onClick={makePreview}>{cartBusy ? 'Updating basket…' : 'Review your order'} <span>↗</span></button></div></>}
