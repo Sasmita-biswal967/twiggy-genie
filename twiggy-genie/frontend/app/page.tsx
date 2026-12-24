@@ -17,7 +17,8 @@ const money = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency',
 
 export default function Home() {
   const [token, setToken] = useState('');
-  const [authMode, setAuthMode] = useState<'register' | 'login' | 'forgot' | 'reset' | 'verify'>('register');
+  const [authMode, setAuthMode] = useState<'register' | 'login' | 'forgot' | 'reset' | 'verify'>('login');
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -104,6 +105,20 @@ export default function Home() {
       setNotice('Choose a new password for your account.');
     }
   }, []);
+
+  useEffect(() => {
+    const savedTheme = window.localStorage.getItem('twiggy-theme');
+    const initialTheme = savedTheme === 'dark' ? 'dark' : 'light';
+    setTheme(initialTheme);
+    document.documentElement.dataset.theme = initialTheme;
+  }, []);
+
+  function toggleTheme() {
+    const nextTheme = theme === 'light' ? 'dark' : 'light';
+    setTheme(nextTheme);
+    document.documentElement.dataset.theme = nextTheme;
+    window.localStorage.setItem('twiggy-theme', nextTheme);
+  }
 
   useEffect(() => {
     function onGoogleMessage(event: MessageEvent) {
@@ -251,7 +266,7 @@ export default function Home() {
   if (!token) return (
     <main className="auth-page">
       <div className="auth-glow auth-glow-one" /><div className="auth-glow auth-glow-two" />
-      <nav className="topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><span className="top-note">A little smarter. A lot more delicious.</span></nav>
+      <nav className="topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><span className="top-note">A little smarter. A lot more delicious.</span><button type="button" className="theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}><span aria-hidden="true">{theme === 'light' ? '☾' : '☀'}</span><span>{theme === 'light' ? 'Dark mode' : 'Light mode'}</span></button></nav>
       <section className="welcome-layout">
         <div className="welcome-copy"><span className="eyebrow"><i /> YOUR AI FOOD COMPANION</span><h1>Good food.<br /><em>Good mood.</em><br />Genie knows.</h1><p>Discover local favourites, get thoughtful recommendations and order with your preferences in control.</p><div className="welcome-points"><span>✦ Preference-aware picks</span><span>✦ Allergen-conscious menus</span><span>✦ You stay in control</span></div><div className="food-orbit"><div className="orbit-ring" /><div className="orbit-plate">🥘</div><span className="orbit-tag tag-one">Fresh picks</span><span className="orbit-tag tag-two">Made for you</span><span className="orbit-star">✦</span></div></div>
         <form className="profile-card" onSubmit={authMode==='register'?registerAccount:authMode==='login'?passwordLogin:authMode==='forgot'?forgotPassword:authMode==='reset'?resetPassword:verifyEmail}>
@@ -260,8 +275,8 @@ export default function Home() {
           <p>{authMode==='register'?'Create an account and save your food preferences.':authMode==='login'?'Sign in with your email and password.':authMode==='forgot'?'We’ll send a secure password-reset link to your email.':authMode==='reset'?'Your reset link is valid for 30 minutes.':'Open the verification link sent to your email, or enter the development token.'}</p>
           {authMode==='register' ? <>
             <label htmlFor="fullName">Full name</label><input id="fullName" value={fullName} onChange={e=>setFullName(e.target.value)} required maxLength={100} />
-            <label htmlFor="email">Gmail / email address</label><input id="email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required />
-            <label htmlFor="password">Password <small>minimum 10 characters</small></label><input id="password" type="password" value={password} onChange={e=>setPassword(e.target.value)} minLength={10} required />
+            <label htmlFor="email">Gmail / email address</label><input id="email" type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required />
+            <label htmlFor="password">Password <small>minimum 10 characters</small></label><input id="password" type="password" autoComplete={authMode==='login'?'current-password':'new-password'} value={password} onChange={e=>setPassword(e.target.value)} minLength={10} required />
             <label>How do you eat?</label><div className="diet-options">{[{value:'veg',label:'Veg',icon:'🥬'},{value:'jain',label:'Jain',icon:'🌿'},{value:'eggetarian',label:'Egg',icon:'🥚'},{value:'nonveg',label:'Non-veg',icon:'🍗'}].map(x=><button type="button" key={x.value} className={profile.diet===x.value?'selected':''} onClick={()=>setProfile(p=>({...p,diet:x.value}))}><span>{x.icon}</span>{x.label}</button>)}</div>
             <div className="form-grid"><div><label htmlFor="city">Your city</label><select id="city" value={profile.city} onChange={e=>setProfile(p=>({...p,city:e.target.value}))}>{['Bengaluru','Mumbai','Delhi','Hyderabad','Chennai','Pune'].map(x=><option key={x}>{x}</option>)}</select></div><div><label htmlFor="budget">Budget per order</label><div className="input-prefix"><span>₹</span><input id="budget" type="number" min="1" max="100000" value={profile.budget} onChange={e=>setProfile(p=>({...p,budget:Number(e.target.value)}))} required /></div></div></div>
             <label htmlFor="allergens">Avoid ingredients <small>optional · comma separated</small></label><input id="allergens" value={allergenInput} onChange={e=>setAllergenInput(e.target.value)} placeholder="e.g. peanuts, dairy" />
@@ -274,7 +289,7 @@ export default function Home() {
             <label htmlFor="emailToken">Email verification token</label><input id="emailToken" value={actionToken} onChange={e=>setActionToken(e.target.value)} required />
           </>}
           <button className="primary-btn profile-submit" type="submit" disabled={busy}>{busy?'Please wait…':authMode==='register'?'Create account':authMode==='login'?'Sign in':authMode==='forgot'?'Send reset link':authMode==='reset'?'Update password':'Verify email'} <span>↗</span></button>
-          {authMode==='login'&&<button type="button" className="primary-btn profile-submit" onClick={startGoogleSignIn}>Continue with Google <span>↗</span></button>}
+          {authMode==='login'&&<button type="button" className="primary-btn google-btn profile-submit" onClick={startGoogleSignIn}>Continue with Google <span>↗</span></button>}
           {authMode==='verify'&&<button type="button" className="primary-btn profile-submit" onClick={resendVerification} disabled={busy}>Resend verification email <span>↗</span></button>}
           <div className="privacy-note">{notice || 'Your account and food preferences stay linked to your profile.'}</div>
           <div className="privacy-note">
@@ -291,7 +306,7 @@ export default function Home() {
 
   return (
     <main className="app-page">
-      <header className="app-topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><div className="delivery-location"><span className="location-pin">⌖</span><div><small>DELIVERING IN</small><b>{profile.city}</b></div></div><div className="top-actions"><span className="secure-pill"><i /> Profile protected</span><button className="avatar-button" onClick={()=>{setToken('');setCart(null);setPreview(null);setAuthMode('login');}}>S</button></div></header>
+      <header className="app-topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><div className="delivery-location"><span className="location-pin">⌖</span><div><small>DELIVERING IN</small><b>{profile.city}</b></div></div><div className="top-actions"><button type="button" className="theme-toggle app-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}><span aria-hidden="true">{theme === 'light' ? '☾' : '☀'}</span><span>{theme === 'light' ? 'Dark' : 'Light'}</span></button><span className="secure-pill"><i /> Profile protected</span><button className="avatar-button" onClick={()=>{setToken('');setCart(null);setPreview(null);setAuthMode('login');}}>S</button></div></header>
       <div className="app-shell">
         <aside className="left-rail"><div className="rail-label">YOUR SPACE</div><button className={activeTab==='discover'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('discover')}><span>⌂</span> Discover</button><button className={activeTab==='genie'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('genie')}><span>✳</span> Ask Genie</button><div className="rail-divider" /><div className="rail-label">YOUR PREFERENCES</div><div className="preference-card"><span className="preference-icon">♧</span><div><b>{profile.diet}</b><small>Diet preference</small></div><span className="preference-check">✓</span></div><div className="preference-card"><span className="preference-icon">₹</span><div><b>{money(profile.budget)}</b><small>Order budget</small></div></div><div className="preference-card"><span className="preference-icon">⌖</span><div><b>{profile.city}</b><small>Delivery city</small></div></div><div className="rail-tip"><span>✦ GENIE TIP</span><p>Tell Genie your mood, budget or craving. It’ll find a match.</p><button onClick={()=>sendMessage('Recommend a highly rated meal within my budget.')}>Find my next meal ↗</button></div></aside>
 
