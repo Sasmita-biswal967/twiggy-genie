@@ -32,10 +32,10 @@ def _requested_max_eta(body: Chat) -> int | None:
     for message in user_messages:
         text = str(message).lower()
         matches = re.findall(
-            r"(?:arriv\\w*|deliver\\w*|within|in)\\D{0,12}(\\d{1,3})\\s*(?:minutes?|mins?)",
+            r"(?:arriv\w*|deliver\w*|within|in)\D{0,12}(\d{1,3})\s*(?:minutes?|mins?)",
             text,
         )
-        matches += re.findall(r"(\\d{1,3})[- ]minute\\b", text)
+        matches += re.findall(r"(\d{1,3})[- ]minute\b", text)
         limits.extend(int(value) for value in matches if 1 <= int(value) <= 240)
     return min(limits) if limits else None
 
