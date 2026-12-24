@@ -214,10 +214,11 @@ def _deliver_action(email: str, purpose: str) -> dict:
     raw = _create_action(email, purpose)
     label = "Verify your Twiggy Genie email" if purpose == "verify_email" else "Reset your Twiggy Genie password"
     link = f"{_frontend_url()}/?{ 'verify_email' if purpose == 'verify_email' else 'reset_password' }={raw}"
-    _send_email(email, label, f"Hello,\n\nUse this one-time link within 30 minutes:\n{link}\n\nIf you did not request this, you can ignore this email.")
     result = {"message": "If the account is eligible, an email has been sent.", "expires_in_seconds": 1800}
     if os.getenv("APP_ENV", "production").lower() != "production" and os.getenv("AUTH_DEV_RETURN_TOKEN", "").lower() == "true":
         result["dev_token"] = raw
+        return result
+    _send_email(email, label, f"Hello,\\n\\nUse this one-time link within 30 minutes:\\n{link}\\n\\nIf you did not request this, you can ignore this email.")
     return result
 
 
