@@ -61,6 +61,46 @@ class CommerceTests(unittest.TestCase):
         with self.assertRaises(c.CommerceError):
             c.add_to_cart(self.t, d["id"])
 
+    def test_cart_quantity_can_increase_decrease_and_remove(self):
+        dish = next(
+            x for x in c.DISHES.values()
+            if c.allowed(x, c.profile_for(self.t))
+            and c.RESTAURANTS[x["restaurant_id"]]["is_open"]
+            and x["price"] * 2 <= 500
+        )
+        c.add_to_cart(self.t, dish["id"], 1)
+        updated = c.set_cart_item_quantity(self.t, dish["id"], 2)
+        self.assertEqual(updated["items"][0]["quantity"], 2)
+        self.assertEqual(updated["total"], dish["price"] * 2)
+        updated = c.set_cart_item_quantity(self.t, dish["id"], 1)
+        self.assertEqual(updated["items"][0]["quantity"], 1)
+        updated = c.set_cart_item_quantity(self.t, dish["id"], 0)
+        self.assertTrue(updated["empty"])
+
+    def test_cart_quantity_update_enforces_budget(self):
+        dish = next(
+            x for x in c.DISHES.values()
+            if c.allowed(x, c.profile_for(self.t))
+            and c.RESTAURANTS[x["restaurant_id"]]["is_open"]
+            and x["price"] <= 500
+        )
+        c.add_to_cart(self.t, dish["id"], 1)
+        with self.assertRaisesRegex(c.CommerceError, "exceeds your budget"):
+            c.set_cart_item_quantity(self.t, dish["id"], 2)
+        self.assertEqual(c.view_cart(self.t)["items"][0]["quantity"], 1)
+
+    def test_cart_quantity_update_rejects_invalid_values(self):
+        dish = next(
+            x for x in c.DISHES.values()
+            if c.allowed(x, c.profile_for(self.t))
+            and c.RESTAURANTS[x["restaurant_id"]]["is_open"]
+        )
+        c.add_to_cart(self.t, dish["id"], 1)
+        with self.assertRaisesRegex(c.CommerceError, "Quantity must be between"):
+            c.set_cart_item_quantity(self.t, dish["id"], 51)
+        with self.assertRaisesRegex(c.CommerceError, "Quantity must be between"):
+            c.set_cart_item_quantity(self.t, dish["id"], -1)
+
     def test_confirmation_required_and_one_time(self):
         d = next(
             x for x in c.DISHES.values()
