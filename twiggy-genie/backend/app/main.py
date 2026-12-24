@@ -129,10 +129,11 @@ def restaurants(
     max_price: float | None = None,
     min_rating: float | None = None,
     max_eta: int | None = None,
+    min_spice_level: int | None = None,
     authorization: str | None = Header(default=None),
 ):
     try:
-        return {"restaurants": c.search_restaurants(auth(authorization), cuisine, veg_only, max_price, min_rating, max_eta)}
+        return {"restaurants": c.search_restaurants(auth(authorization), cuisine, veg_only, max_price, min_rating, max_eta, min_spice_level)}
     except c.CommerceError as exc:
         raise HTTPException(400, str(exc))
 
@@ -256,9 +257,10 @@ try:
         max_price: Optional[float] = None,
         min_rating: Optional[float] = None,
         max_eta: Optional[int] = None,
+        min_spice_level: Optional[int] = None,
     ) -> list[dict]:
-        """Search restaurants in the authenticated user's city and apply dietary filters."""
-        return c.search_restaurants(mcp_token(ctx), cuisine, veg_only, max_price, min_rating, max_eta)
+        """Search restaurants in the authenticated user's city with dietary, price, rating, ETA and minimum spice-level filters (1–5)."""
+        return c.search_restaurants(mcp_token(ctx), cuisine, veg_only, max_price, min_rating, max_eta, min_spice_level)
 
     @mcp.tool()
     def get_menu(ctx: Context, restaurant_id: str) -> dict:
