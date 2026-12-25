@@ -52,6 +52,49 @@ class AgentTests(unittest.TestCase):
         self.refresh_patch.stop()
         self.db_patch.stop()
 
+    def _run_mocked_agent(self, message, function_calls=None, final_text="Done.", history=None):
+        first_response = pytypes.SimpleNamespace(
+            function_calls=function_calls or [],
+            candidates=[pytypes.SimpleNamespace(
+                content=pytypes.SimpleNamespace(role="model", parts=[])
+            )] if function_calls else [],
+            text=None if function_calls else final_text,
+        )
+        final_response = pytypes.SimpleNamespace(
+            function_calls=[], candidates=[], text=final_text,
+        )
+        responses = [first_response, final_response] if function_calls else [first_response]
+
+        class FakeModels:
+            def generate_content(self, **kwargs):
+                return responses.pop(0)
+
+        class FakeClient:
+            def __init__(self, api_key):
+                self.models = FakeModels()
+
+        genai_module = pytypes.ModuleType("google.genai")
+        genai_module.Client = FakeClient
+        types_module = pytypes.ModuleType("google.genai.types")
+        types_module.Part = FakePart
+        types_module.Content = FakeContent
+        types_module.AutomaticFunctionCallingConfig = FakeAutomaticFunctionCallingConfig
+        types_module.GenerateContentConfig = FakeGenerateContentConfig
+        genai_module.types = types_module
+        google_module = pytypes.ModuleType("google")
+        google_module.genai = genai_module
+
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}), patch.dict(
+            sys.modules,
+            {"google": google_module, "google.genai": genai_module,
+             "google.genai.types": types_module},
+        ):
+            return chat(
+                Chat(message=message, history=history or []),
+                authorization=f"Bearer {self.token}",
+                idempotency_key=None,
+            )
+
     def test_requested_delivery_eta_is_extracted_from_current_message(self):
         body = Chat(message="Order vegetarian food that arrives in 30 minutes.")
         self.assertEqual(_requested_max_eta(body), 30)
@@ -228,6 +271,107 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result["tool_trace"].count("add_to_cart"), 1)
         self.assertEqual(result["agent_mode"], "gemini")
         self.assertEqual(result["reply"], "The item was added to your cart.")
+
+
+    def test_agent_multi_turn_make_it_two_dispatches_exact_quantity_update(self):
+        dish = next(
+            item for item in c.DISHES.values()
+            if c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+            and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
+            and c.allowed(item, c.profile_for(self.token))
+            and item["price"] * 2 <= 1000
+        )
+        c.add_to_cart(self.token, dish["id"], 1)
+        call = pytypes.SimpleNamespace(
+            name="update_cart_item",
+            args={"dish_id": dish["id"], "quantity": 2},
+        )
+        result = self._run_mocked_agent(
+            "Make it two.",
+            [call],
+            "Done — quantity is now two.",
+            history=[
+                {"role": "user", "content": "Add one of that dish."},
+                {"role": "assistant", "content": f"I added {dish['name']}."},
+            ],
+        )
+        cart = c.view_cart(self.token)
+        self.assertEqual(cart["items"][0]["dish_id"], dish["id"])
+        self.assertEqual(cart["items"][0]["quantity"], 2)
+        self.assertEqual(result["tool_trace"], ["update_cart_item"])
+
+    def test_agent_multi_turn_swap_dispatches_atomic_replacement(self):
+        dishes = [
+            item for item in c.DISHES.values()
+            if c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+            and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
+            and c.allowed(item, c.profile_for(self.token))
+            and item["price"] <= 1000
+        ]
+        self.assertGreaterEqual(len(dishes), 2)
+        old, new = dishes[0], dishes[1]
+        c.add_to_cart(self.token, old["id"], 2)
+        call = pytypes.SimpleNamespace(
+            name="replace_cart_item",
+            args={"old_dish_id": old["id"], "new_dish_id": new["id"]},
+        )
+        result = self._run_mocked_agent(
+            "Swap the paneer for something less spicy.",
+            [call],
+            "I replaced the dish.",
+            history=[{"role": "assistant", "content": f"Your cart contains {old['name']}."}],
+        )
+        cart = c.view_cart(self.token)
+        self.assertEqual([(x["dish_id"], x["quantity"]) for x in cart["items"]],
+                         [(new["id"], 2)])
+        self.assertEqual(result["tool_trace"], ["replace_cart_item"])
+
+    def test_agent_ambiguous_edit_asks_without_mutating_cart(self):
+        dish = next(
+            item for item in c.DISHES.values()
+            if c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+            and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
+            and c.allowed(item, c.profile_for(self.token))
+        )
+        c.add_to_cart(self.token, dish["id"], 1)
+        before = dict(c.CARTS[self.token])
+        result = self._run_mocked_agent(
+            "Change that.",
+            [],
+            "Which item would you like me to change, and what would you like changed?",
+            history=[{"role": "assistant", "content": "I added a dish and a drink."}],
+        )
+        self.assertEqual(c.CARTS[self.token], before)
+        self.assertEqual(result["tool_trace"], [])
+
+    def test_agent_can_retrieve_private_order_preference_memory(self):
+        dish = next(
+            item for item in c.DISHES.values()
+            if c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+            and c.allowed(item, c.profile_for(self.token))
+        )
+        restaurant = c.RESTAURANTS[dish["restaurant_id"]]
+        c.ORDERS["TG-MEMORY-1"] = {
+            "order_id": "TG-MEMORY-1", "token": self.token, "status": "DELIVERED",
+            "created_at": "2026-12-20T10:00:00+00:00",
+            "cart": {"items": [{
+                "dish_id": dish["id"], "name": dish["name"],
+                "restaurant_id": restaurant["id"], "restaurant": restaurant["name"],
+                "quantity": 1, "unit_price": dish["price"],
+            }]},
+        }
+        call = pytypes.SimpleNamespace(
+            name="get_order_preferences",
+            args={"restaurant_name": restaurant["name"], "limit": 5},
+        )
+        result = self._run_mocked_agent(
+            f"What is my usual from {restaurant['name']}?",
+            [call],
+            f"You previously ordered {dish['name']}.",
+        )
+        self.assertEqual(result["tool_trace"], ["get_order_preferences"])
+        self.assertIn("previously ordered", result["reply"])
+
 
 
 if __name__ == "__main__":
