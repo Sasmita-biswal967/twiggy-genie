@@ -541,6 +541,60 @@ def list_orders(token: str) -> list[dict]:
     return sorted(owned, key=lambda order: order.get("created_at", ""), reverse=True)
 
 
+
+def get_order_preferences(token: str, restaurant_name: str | None = None,
+                          limit: int = 5) -> dict:
+    """Derive a user's usual dishes from their own non-cancelled order history."""
+    profile_for(token)
+    if not 1 <= limit <= 10:
+        raise CommerceError("limit must be between 1 and 10")
+    query = (restaurant_name or "").strip().casefold()
+    totals: dict[tuple[str, str], dict] = {}
+    eligible_orders = 0
+    for order in ORDERS.values():
+        if order.get("token") != token or order.get("status") == "CANCELLED":
+            continue
+        cart = order.get("cart") or {}
+        items = cart.get("items") or []
+        if not items:
+            continue
+        eligible_orders += 1
+        ordered_at = order.get("created_at", "")
+        for item in items:
+            name = str(item.get("restaurant", ""))
+            if query and query not in name.casefold():
+                continue
+            key = (str(item.get("restaurant_id", "")), str(item.get("dish_id", "")))
+            record = totals.setdefault(key, {
+                "restaurant_id": key[0], "restaurant": name,
+                "dish_id": key[1], "dish": str(item.get("name", "")),
+                "times_ordered": 0, "total_quantity": 0,
+                "last_ordered_at": ordered_at,
+                "unit_price": item.get("unit_price"),
+            })
+            record["times_ordered"] += 1
+            record["total_quantity"] += int(item.get("quantity", 1))
+            if ordered_at > record["last_ordered_at"]:
+                record["last_ordered_at"] = ordered_at
+    usuals = sorted(
+        totals.values(),
+        key=lambda item: (
+            item["times_ordered"], item["total_quantity"],
+            item["last_ordered_at"],
+        ),
+        reverse=True,
+    )[:limit]
+    return {
+        "orders_considered": eligible_orders,
+        "restaurant_filter": restaurant_name,
+        "usuals": usuals,
+        "message": (
+            "These suggestions are derived only from this user's non-cancelled orders. "
+            "Check the current menu and profile restrictions before recommending or adding a dish."
+        ),
+    }
+
+
 def cancel_order(token: str, order_id: str) -> dict:
     profile_for(token)
     order = ORDERS.get(order_id)

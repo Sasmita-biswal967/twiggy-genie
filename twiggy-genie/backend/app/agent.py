@@ -197,6 +197,11 @@ def chat(
             trace.append("replace_cart_item")
             return c.replace_cart_item(token, old_dish_id, new_dish_id)
 
+        def get_order_preferences(restaurant_name: str | None = None, limit: int = 5) -> dict[str, Any]:
+            """Find this user's frequently ordered dishes, optionally at a named restaurant. Use this for requests about usual or favourite past orders; never add an item without a clear request."""
+            trace.append("get_order_preferences")
+            return c.get_order_preferences(token, restaurant_name, limit)
+
         def view_cart() -> dict[str, Any]:
             """View the authenticated user's current cart and total."""
             trace.append("view_cart")
@@ -232,6 +237,9 @@ def chat(
             "For 'make it N' or 'remove that', identify the exact current cart dish and call update_cart_item with the final quantity (0 removes). "
             "If the referenced cart item or requested change is ambiguous, ask one concise clarification and do not mutate the cart. "
             "For a dish swap, call replace_cart_item so the replacement is atomic; never remove the old dish before validating the replacement. "
+            "For requests like 'my usual', 'what do I normally order', or 'my usual from [restaurant]', call get_order_preferences. "
+            "Treat past orders as preference signals only: check the current menu and current profile restrictions before suggesting or adding anything. "
+            "Never auto-add a remembered dish; ask before adding unless the user explicitly requested it. "
             "Respect the user's budget and explain if no matching options exist. "
             "Preserve any explicit delivery-time maximum from the user's earlier messages. "
             "Never offer, add, or preview a dish whose dish-level ETA exceeds that maximum. "
@@ -258,7 +266,7 @@ def chat(
         # Disable SDK-side automatic execution so we can explicitly execute each
         # requested tool and return its result to Gemini. This makes chained calls
         # (restaurant search -> menu lookup) deterministic and debuggable.
-        tools = [search_restaurants, get_menu, add_to_cart, update_cart_item, replace_cart_item, view_cart, preview_order]
+        tools = [search_restaurants, get_menu, add_to_cart, update_cart_item, replace_cart_item, get_order_preferences, view_cart, preview_order]
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
             tools=tools,
@@ -279,6 +287,7 @@ def chat(
             "add_to_cart": add_to_cart,
             "update_cart_item": update_cart_item,
             "replace_cart_item": replace_cart_item,
+            "get_order_preferences": get_order_preferences,
             "view_cart": view_cart,
             "preview_order": preview_order,
         }

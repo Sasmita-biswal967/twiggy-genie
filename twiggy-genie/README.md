@@ -4,7 +4,8 @@ A consent-first food ordering assistant with a FastAPI commerce backend, Streama
 
 ## Repository layout
 
-- `backend/app/commerce.py` — authoritative catalog, user profile, diet/allergen guardrails, cart, ETA, preview and order logic.
+- `backend/app/commerce.py` — authoritative catalog, user profile, diet/allergen guardrails, cart, ETA, preview/order logic and private past-order preference aggregation.
+- `backend/app/agent.py` — Gemini function-calling agent, multi-turn cart editing and preference-memory tool dispatch.
 - `backend/app/main.py` — REST API and MCP Streamable HTTP endpoint (`/mcp`).
 - `backend/data/` — original challenge dataset (120 restaurants, 3,000 dishes, 40 intents).
 - `backend/tests.py` — safety and commerce tests.
@@ -88,7 +89,8 @@ The supplied high-value sample has a ₹400 profile budget, so it is blocked by 
 | M1 Auth/profile | Email/password + Google OAuth routes, profile preferences, opaque bearer token; eval token creates fresh profiles | Live registration/login, persistence and account isolation checks |
 | M2 Commerce API | Dataset-backed search/menu/cart/order API, cuisine/veg/price/rating/ETA/spice filters, budget and closed-restaurant checks, simulator lifecycle | Run full REST and deployed regression suite |
 | M3 MCP | Streamable HTTP MCP app is mounted by `app.main:app` at `/mcp`; eight required tools plus exact quantity update and atomic cart replacement; bearer token validated per call | Re-run MCP Inspector against deployed endpoint and exercise every tool with two users |
-| M4 Genie | Gemini function-calling agent, chat history, visible tool trace, exact quantity/removal edits and atomic dish replacement, authoritative current-cart context on each turn, safe menu/cart/preview tools; web chat accepts explicit yes/no checkout confirmation and performs a separate authenticated placement request | End-to-end multi-turn acceptance tests still required; chat responses are not currently streamed |
+| M4 Genie | Gemini function-calling agent, chat history, visible tool trace, exact quantity/removal edits, atomic dish replacement, authoritative current-cart context and past-order preference retrieval | Run deployed multi-turn acceptance chats; mocked provider-loop regression tests cover quantity, swap, ambiguity and preference-tool dispatch; chat responses are not currently streamed |
+| G2 Preference memory | `get_order_preferences` derives per-user usual dishes from persisted non-cancelled orders, ranked by frequency and recency; Genie must check current menus/profile and never auto-add remembered items | Test repeated orders, cancellation exclusion, restaurant filtering and user isolation |
 | M5 Guardrails | Server-side diet/allergen, budget, restaurant-open, cart snapshot, expiry, one-use and high-value approval checks; restaurant descriptions are not passed to the model tools | Expand adversarial regression tests and test through deployed MCP |
 | M6 Evals | Reproducible 40-intent deterministic commerce pipeline plus independent high-value and injection probes | Not an LLM or external MCP-client evaluation; rerun after current changes and publish fresh results |
 
@@ -144,7 +146,7 @@ TOKEN=$(curl -sS -X POST "$API/api/eval/token" \
 1. Select **Streamable HTTP** as the transport.
 2. Enter the MCP endpoint above.
 3. Add the HTTP header `Authorization: Bearer <TOKEN>` using the token returned by the eval-token request.
-4. Connect and inspect the tools. The required tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. `update_cart_item` is also exposed for exact quantity changes/removal, and `replace_cart_item` performs a validated atomic dish swap.
+4. Connect and inspect the tools. The required tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. `update_cart_item` is also exposed for exact quantity changes/removal, and `replace_cart_item` performs a validated atomic dish swap. `get_order_preferences` retrieves private usual-dish suggestions from that user's non-cancelled order history. Genie checks the current menu and profile restrictions before recommending a remembered dish and never auto-adds it.
 5. Call `preview_order` before `place_order`. Use the exact returned confirmation ID; it expires after five minutes and is single-use. For totals above ₹2,000, a separate second approval is required.
 
 Treat the token like a password. Do not commit it, paste it into public issues, or reuse one user's token for another test user.
