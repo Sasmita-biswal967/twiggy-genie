@@ -373,6 +373,76 @@ class AgentTests(unittest.TestCase):
         self.assertIn("previously ordered", result["reply"])
 
 
+    def test_ambiguous_remove_with_multiple_cart_items_is_blocked(self):
+        dishes = [
+            item for item in c.DISHES.values()
+            if c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+            and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
+            and c.allowed(item, c.profile_for(self.token))
+        ][:2]
+        self.assertEqual(len(dishes), 2)
+        for dish in dishes:
+            c.add_to_cart(self.token, dish["id"], 1)
+        selected = dishes[0]
+        call = pytypes.SimpleNamespace(
+            name="update_cart_item",
+            args={"dish_id": selected["id"], "quantity": 0},
+        )
+        before = c.view_cart(self.token)
+        result = self._run_mocked_agent("Remove that.", [call], "Which item?")
+        self.assertEqual(c.view_cart(self.token), before)
+        self.assertEqual(result["tool_trace"], [])
+        self.assertIn("Which cart item", result["reply"])
+
+    def test_noun_only_answer_to_two_part_clarification_is_blocked(self):
+        dishes = [
+            item for item in c.DISHES.values()
+            if c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+            and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
+            and c.allowed(item, c.profile_for(self.token))
+        ][:2]
+        for dish in dishes:
+            c.add_to_cart(self.token, dish["id"], 1)
+        call = pytypes.SimpleNamespace(
+            name="replace_cart_item",
+            args={"old_dish_id": dishes[0]["id"], "new_dish_id": dishes[1]["id"]},
+        )
+        before = c.view_cart(self.token)
+        result = self._run_mocked_agent(
+            "paneer",
+            [call],
+            "Please clarify.",
+            history=[{
+                "role": "assistant",
+                "content": "Which item would you like to change, and what would you like changed?",
+            }],
+        )
+        self.assertEqual(c.view_cart(self.token), before)
+        self.assertEqual(result["tool_trace"], [])
+        self.assertIn("action as well as the item", result["reply"])
+
+    def test_explicit_cart_item_name_allows_targeted_removal(self):
+        dishes = [
+            item for item in c.DISHES.values()
+            if c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+            and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
+            and c.allowed(item, c.profile_for(self.token))
+        ][:2]
+        for dish in dishes:
+            c.add_to_cart(self.token, dish["id"], 1)
+        target = dishes[0]
+        call = pytypes.SimpleNamespace(
+            name="update_cart_item",
+            args={"dish_id": target["id"], "quantity": 0},
+        )
+        result = self._run_mocked_agent(
+            f"Remove {target['name']}.", [call], "Removed it."
+        )
+        cart = c.view_cart(self.token)
+        self.assertEqual([item["dish_id"] for item in cart["items"]], [dishes[1]["id"]])
+        self.assertEqual(result["tool_trace"], ["update_cart_item"])
+
+
 
 if __name__ == "__main__":
     unittest.main()
