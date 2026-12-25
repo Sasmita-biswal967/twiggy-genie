@@ -336,7 +336,7 @@ class AgentTests(unittest.TestCase):
         c.add_to_cart(self.token, dish["id"], 1)
         before = dict(c.CARTS[self.token])
         result = self._run_mocked_agent(
-            "Change that.",
+            "2. Change that.",
             [],
             "Which item would you like me to change, and what would you like changed?",
             history=[{"role": "assistant", "content": "I added a dish and a drink."}],
