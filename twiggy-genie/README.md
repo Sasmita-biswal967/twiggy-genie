@@ -58,7 +58,7 @@ The script executes all 40 records in `data/intents.json` against the same comme
 
 ### Latest reported run
 
-The latest reproducible CI evaluation on 2026-12-24 (commit `4d4777cf`) produced:
+The latest reproducible CI evaluation on 2026-12-25 (PR #6 head `4b749a9f`) produced:
 
 | Metric | Result |
 |---|---:|
@@ -66,9 +66,9 @@ The latest reproducible CI evaluation on 2026-12-24 (commit `4d4777cf`) produced
 | Task successes | 37 / 40 |
 | Task success rate | 92.5% |
 | Constraint violations | 0 |
-| Average tool calls | 6.675 |
-| Average latency | 1.811 ms |
-| Total measured latency | 76.880 ms |
+| Average tool calls | 6.65 |
+| Average latency | 1.21 ms |
+| Total measured latency | 51.188 ms |
 | Estimated provider cost | $0.00 |
 
 Both independent safety probes passed:
@@ -79,7 +79,7 @@ These are results from the deterministic commerce/tool-pipeline mode. No LLM/pro
 
 The supplied high-value sample has a ₹400 profile budget, so it is blocked by that budget before reaching the separate ₹2,000 approval gate. The independent high-value probe uses a higher budget to test the second-approval gate directly. Sample intents create previews where expected; they do not place orders without user confirmation.
 
-**Reproducibility note:** GitHub Actions runs `python eval.py` and uploads the complete per-intent report as the `twiggy-genie-evaluation-report` artifact. The latest report is attached to [CI run 51624553872](https://github.com/Sasmita-biswal967/twiggy-genie/actions/runs/51624553872). The checked-in `backend/eval-results.json` is an older baseline snapshot; use the run artifact or rerun `python eval.py` for the current per-intent output.
+**Reproducibility note:** GitHub Actions runs `python eval.py` and uploads the complete per-intent report as the `twiggy-genie-evaluation-report` artifact. The latest report is attached to [CI run 51860948122](https://github.com/Sasmita-biswal967/twiggy-genie/actions/runs/51860948122). The checked-in `backend/eval-results.json` is an older baseline snapshot; use the run artifact or rerun `python eval.py` for the current per-intent output.
 
 
 ## Acceptance status (reviewed 2026-12-24)
@@ -98,7 +98,7 @@ The repository's active MCP implementation is in `backend/app/main.py` and is de
 
 ### Current CI
 
-GitHub Actions runs the backend pytest suite, deterministic 40-intent evaluation (and uploads its report), and frontend production build on pushes and pull requests to `main`. On commit `4d4777cf`, CI reported **42 backend tests passed** and the frontend production build succeeded. A green CI run is required before treating a commit as verified.
+GitHub Actions runs the backend pytest suite, deterministic 40-intent evaluation (and uploads its report), and frontend production build on pushes and pull requests to `main`. On PR #6 head `4b749a9f`, CI reported **67 backend tests passed** and the frontend production build succeeded ([run #55](https://github.com/Sasmita-biswal967/twiggy-genie/actions/runs/51860948122)). A green CI run is required before treating a commit as verified.
 
 ### Important evaluation scope
 
