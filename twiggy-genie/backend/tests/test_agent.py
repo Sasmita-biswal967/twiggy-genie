@@ -306,7 +306,7 @@ class AgentTests(unittest.TestCase):
             if c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
             and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
             and c.allowed(item, c.profile_for(self.token))
-            and item["price"] <= 1000
+            and item["price"] * 2 <= 1000
         ]
         self.assertGreaterEqual(len(dishes), 2)
         old, new = dishes[0], dishes[1]
