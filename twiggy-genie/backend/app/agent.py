@@ -50,7 +50,7 @@ def _cart_edit_clarification(
     args: dict[str, Any],
 ) -> str | None:
     """Reject model-proposed cart mutations when the user's referent or intent is unclear."""
-    text = message.strip().lower()
+    text = re.sub(r"^\\s*\\d+[.)]\\s*", "", message.strip().lower())
     items = cart.get("items", [])
     pronoun = re.search(r"\\b(?:that|it|this|one)\\b", text) is not None
 
@@ -74,12 +74,23 @@ def _cart_edit_clarification(
 
     # Prefer an exact dish name from the current cart. Never trust a stale
     # conversational reference when the current cart has changed.
-    named_items = [
-        item for item in items
-        if item.get("name") and re.search(
-            rf"(?<!\\w){re.escape(str(item['name']).lower())}(?!\\w)", text
+    def dish_is_named(item: dict[str, Any]) -> bool:
+        name = str(item.get("name") or "").lower()
+        base_name = re.sub(r"\\s*\\([^)]*\\)", "", name).strip()
+        variants = [name, base_name]
+        for variant in variants:
+            if variant and re.search(rf"(?<!\\w){re.escape(variant)}(?!\\w)", text):
+                return True
+        # Menu variants often append labels such as "(Special)" or "(Large)".
+        # Accept the distinctive base dish name, but not a single generic word
+        # when the cart contains several possible matches.
+        words = re.findall(r"[a-z0-9]+", base_name)
+        return len(words) >= 2 and all(
+            re.search(rf"(?<!\\w){re.escape(word)}(?!\\w)", text)
+            for word in words
         )
-    ]
+
+    named_items = [item for item in items if dish_is_named(item)]
     target_key = "dish_id" if tool_name == "update_cart_item" else "old_dish_id"
     requested_id = args.get(target_key)
     if len(named_items) > 1:
@@ -362,6 +373,9 @@ def chat(
             calls = response.function_calls or []
             if not calls:
                 break
+            # Refresh between model tool rounds: earlier calls may have changed
+            # the cart, so no later edit may rely on the initial snapshot.
+            current_cart = c.view_cart(token)
 
             # Preflight every mutation in the model's batch before executing any
             # call, so an ambiguous edit cannot partially mutate the cart.
