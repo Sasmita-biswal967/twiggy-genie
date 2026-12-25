@@ -50,9 +50,9 @@ def _cart_edit_clarification(
     args: dict[str, Any],
 ) -> str | None:
     """Reject model-proposed cart mutations when the user's referent or intent is unclear."""
-    text = re.sub(r"^\\s*\\d+[.)]\\s*", "", message.strip().lower())
+    text = re.sub(r"^\s*\d+[.)]\s*", "", message.strip().lower())
     items = cart.get("items", [])
-    pronoun = re.search(r"\\b(?:that|it|this|one)\\b", text) is not None
+    pronoun = re.search(r"\b(?:that|it|this|one)\b", text) is not None
 
     # A short noun-only answer cannot satisfy a prior question asking for both
     # the item and the requested change.
@@ -68,7 +68,7 @@ def _cart_edit_clarification(
         ("what would you like changed" in previous_assistant
          or "what would you like to change it to" in previous_assistant)
         and len(text.split()) <= 2
-        and not re.search(r"\\b(?:remove|delete|replace|swap|change|make|set|increase|decrease|add)\\b", text)
+        and not re.search(r"\b(?:remove|delete|replace|swap|change|make|set|increase|decrease|add)\b", text)
     ):
         return "I still need the action as well as the item. Do you want to remove it, change its quantity, or replace it with another dish?"
 
@@ -76,17 +76,17 @@ def _cart_edit_clarification(
     # conversational reference when the current cart has changed.
     def dish_is_named(item: dict[str, Any]) -> bool:
         name = str(item.get("name") or "").lower()
-        base_name = re.sub(r"\\s*\\([^)]*\\)", "", name).strip()
+        base_name = re.sub(r"\s*\([^)]*\)", "", name).strip()
         variants = [name, base_name]
         for variant in variants:
-            if variant and re.search(rf"(?<!\\w){re.escape(variant)}(?!\\w)", text):
+            if variant and re.search(rf"(?<!\w){re.escape(variant)}(?!\w)", text):
                 return True
         # Menu variants often append labels such as "(Special)" or "(Large)".
-        # Accept the distinctive base dish name, but not a single generic word
-        # when the cart contains several possible matches.
+        # Accept a distinctive word from a menu variant; if it matches
+        # multiple cart items, the guard below asks the user to disambiguate.
         words = re.findall(r"[a-z0-9]+", base_name)
         return any(
-            re.search(rf"(?<!\\w){re.escape(word)}(?!\\w)", text)
+            re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text)
             for word in words
         )
 
@@ -104,14 +104,14 @@ def _cart_edit_clarification(
     if tool_name == "replace_cart_item":
         if not named_items and not (
             len(items) == 1 and pronoun
-            and re.search(r"\\b(?:swap|replace)\\b", text)
+            and re.search(r"\b(?:swap|replace)\b", text)
         ):
             return "Which cart item should I replace, and what dish would you like instead?"
-        if not re.search(r"\\b(?:with|for|to)\\b", text):
+        if not re.search(r"\b(?:with|for|to)\b", text):
             return "What would you like to replace that dish with?"
     elif tool_name == "update_cart_item":
         quantity = args.get("quantity")
-        if re.fullmatch(r"(?:please\\s+)?(?:change|modify|update)\\s+(?:that|it|this|the item|the dish)[.!? ]*", text):
+        if re.fullmatch(r"(?:please\s+)?(?:change|modify|update)\s+(?:that|it|this|the item|the dish)[.!? ]*", text):
             return "What change would you like—remove the item or set a new quantity?"
         if not named_items and not pronoun and len(items) > 1:
             return "Which cart item should I update? Please name the dish."
