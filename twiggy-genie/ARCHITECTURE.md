@@ -2,10 +2,10 @@
 
 ## Request flow
 
-1. Sign-up/login creates an account and an opaque, random commerce bearer token; `/api/eval/token` creates a fresh isolated evaluation profile and returns the same token type. The same bearer token authenticates REST and MCP requests.
+1. Sign-up/login creates an account and an opaque, random commerce bearer token; `/api/auth/me` resolves the signed-in account identity from that bearer token for profile display; `/api/eval/token` creates a fresh isolated evaluation profile and returns the same token type. The same bearer token authenticates REST and MCP requests.
 2. Genie translates a user request into a bounded search and calls shared commerce functions. MCP clients call the same functions through the same database and policy layer.
 3. Search filters restaurants and profile-compatible dishes by city, cuisine, vegetarian status, price, rating, ETA and (where requested) minimum spice level. ETA is preparation time + distance-derived travel time; missing coordinates use the documented 5 km fallback.
-4. `add_to_cart` validates the selected dish against the authenticated user's profile and restaurant state.
+4. `add_to_cart` validates the selected dish against the authenticated user's profile and restaurant state. `update_cart_item` sets exact quantities (zero removes); `replace_cart_item` atomically swaps a cart dish while preserving quantity and validating the final cart budget, diet, allergens and restaurant availability.
 5. `preview_order` revalidates all cart lines, snapshots the exact cart and stores a random confirmation ID bound to that user for five minutes.
 6. `place_order` consumes that ID only once after checking ownership, expiry, cart snapshot, live restaurant state, current profile restrictions and high-value confirmation.
 7. Tracking derives lifecycle state from elapsed time since placement.

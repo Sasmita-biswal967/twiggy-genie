@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 
@@ -112,6 +112,18 @@ def _get_user(email: str) -> dict | None:
         row = conn.execute(
             "SELECT id,full_name,email,password_hash,profile_token,google_sub,email_verified FROM twiggy_users WHERE email=%s",
             (email,),
+        ).fetchone()
+    return _row_user(row)
+
+
+def _get_user_by_profile_token(profile_token: str) -> dict | None:
+    conn = _connect()
+    if conn is None:
+        return next((u for u in _LOCAL_USERS.values() if u.get("profile_token") == profile_token), None)
+    with conn:
+        row = conn.execute(
+            "SELECT id,full_name,email,password_hash,profile_token,google_sub,email_verified FROM twiggy_users WHERE profile_token=%s",
+            (profile_token,),
         ).fetchone()
     return _row_user(row)
 
@@ -325,6 +337,22 @@ def _login(body: PasswordLogin) -> dict:
         raise HTTPException(401, "Invalid email or password.")
     # Email verification is temporarily disabled; password authentication remains required.
     return _session(user)
+
+
+@router.get("/me")
+def current_account(authorization: str | None = Header(default=None)):
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "Bearer token required")
+    token = authorization.split(" ", 1)[1]
+    try:
+        c.profile_for(token)
+    except c.CommerceError as exc:
+        raise HTTPException(401, str(exc))
+    user = _get_user_by_profile_token(token)
+    if not user:
+        raise HTTPException(404, "Account details not found")
+    return {"full_name": user["full_name"], "email": user["email"],
+            "email_verified": bool(user["email_verified"])}
 
 
 @router.post("/register")

@@ -296,6 +296,11 @@ try:
         return c.set_cart_item_quantity(mcp_token(ctx), dish_id, quantity)
 
     @mcp.tool()
+    def replace_cart_item(ctx: Context, old_dish_id: str, new_dish_id: str) -> dict:
+        """Atomically replace a cart dish while preserving quantity and enforcing diet, allergens, restaurant availability and final budget."""
+        return c.replace_cart_item(mcp_token(ctx), old_dish_id, new_dish_id)
+
+    @mcp.tool()
     def view_cart(ctx: Context) -> dict:
         """View the authenticated user's cart and total."""
         return c.view_cart(mcp_token(ctx))

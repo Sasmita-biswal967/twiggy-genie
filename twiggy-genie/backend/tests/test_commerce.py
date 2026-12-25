@@ -424,5 +424,60 @@ class CommerceTests(unittest.TestCase):
             c.place_order(self.t, confirmation_id)
 
 
+    def _replacement_fixture(self, replacement_price=150, replacement_allergens=None):
+        restaurant = next(
+            r for r in c.RESTAURANTS.values()
+            if r["city"] == "Bengaluru" and r["is_open"]
+        )
+        old = {
+            "id": "D-REPLACE-OLD", "restaurant_id": restaurant["id"],
+            "name": "Original Paneer Dish", "veg_type": "veg",
+            "jain_friendly": True, "allergens": [], "price": 100,
+            "prep_minutes": 10, "spice_level": 3,
+        }
+        new = {
+            "id": "D-REPLACE-NEW", "restaurant_id": restaurant["id"],
+            "name": "Replacement Dish", "veg_type": "veg",
+            "jain_friendly": True, "allergens": replacement_allergens or [],
+            "price": replacement_price, "prep_minutes": 12, "spice_level": 1,
+        }
+        return restaurant, old, new
+
+    def test_atomic_replacement_preserves_quantity_and_invalidates_preview(self):
+        restaurant, old, new = self._replacement_fixture()
+        with patch.dict(c.RESTAURANTS, {restaurant["id"]: restaurant}), patch.dict(
+            c.DISHES, {old["id"]: old, new["id"]: new}
+        ):
+            c.add_to_cart(self.t, old["id"], 2)
+            preview = c.preview_order(self.t)
+            result = c.replace_cart_item(self.t, old["id"], new["id"])
+            self.assertEqual([(x["dish_id"], x["quantity"]) for x in result["items"]],
+                             [(new["id"], 2)])
+            with self.assertRaisesRegex(c.CommerceError, "Cart changed after preview"):
+                c.place_order(self.t, preview["confirmation_id"])
+
+    def test_atomic_replacement_over_budget_leaves_original_cart_unchanged(self):
+        restaurant, old, new = self._replacement_fixture(replacement_price=600)
+        with patch.dict(c.RESTAURANTS, {restaurant["id"]: restaurant}), patch.dict(
+            c.DISHES, {old["id"]: old, new["id"]: new}
+        ):
+            c.add_to_cart(self.t, old["id"], 2)
+            before = dict(c.CARTS[self.t])
+            with self.assertRaisesRegex(c.CommerceError, "exceeding your budget"):
+                c.replace_cart_item(self.t, old["id"], new["id"])
+            self.assertEqual(c.CARTS[self.t], before)
+
+    def test_atomic_replacement_rejects_allergen_and_preserves_original(self):
+        restaurant, old, new = self._replacement_fixture(replacement_allergens=["peanuts"])
+        with patch.dict(c.RESTAURANTS, {restaurant["id"]: restaurant}), patch.dict(
+            c.DISHES, {old["id"]: old, new["id"]: new}
+        ):
+            c.add_to_cart(self.t, old["id"], 1)
+            before = dict(c.CARTS[self.t])
+            with self.assertRaisesRegex(c.CommerceError, "dietary or allergen"):
+                c.replace_cart_item(self.t, old["id"], new["id"])
+            self.assertEqual(c.CARTS[self.t], before)
+
+
 if __name__ == "__main__":
     unittest.main()
