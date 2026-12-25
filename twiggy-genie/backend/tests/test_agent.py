@@ -316,7 +316,7 @@ class AgentTests(unittest.TestCase):
             args={"old_dish_id": old["id"], "new_dish_id": new["id"]},
         )
         result = self._run_mocked_agent(
-            "Swap the paneer for something less spicy.",
+            f"Swap {old['name']} for {new['name']}.",
             [call],
             "I replaced the dish.",
             history=[{"role": "assistant", "content": f"Your cart contains {old['name']}."}],
