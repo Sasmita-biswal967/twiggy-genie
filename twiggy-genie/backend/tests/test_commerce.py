@@ -479,5 +479,63 @@ class CommerceTests(unittest.TestCase):
             self.assertEqual(c.CARTS[self.t], before)
 
 
+    def test_preference_memory_uses_only_users_non_cancelled_order_history(self):
+        other = c.create_profile({
+            "diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500
+        })
+        restaurant_id = next(iter(c.RESTAURANTS))
+        restaurant = c.RESTAURANTS[restaurant_id]["name"]
+        c.ORDERS.update({
+            "TG-USUAL-1": {
+                "order_id": "TG-USUAL-1", "token": self.t, "status": "DELIVERED",
+                "created_at": "2026-12-01T10:00:00+00:00",
+                "cart": {"items": [{
+                    "dish_id": "D-USUAL-1", "name": "Masala Dosa",
+                    "restaurant_id": restaurant_id, "restaurant": restaurant,
+                    "quantity": 1, "unit_price": 120,
+                }]},
+            },
+            "TG-USUAL-2": {
+                "order_id": "TG-USUAL-2", "token": self.t, "status": "PLACED",
+                "created_at": "2026-12-10T10:00:00+00:00",
+                "cart": {"items": [{
+                    "dish_id": "D-USUAL-1", "name": "Masala Dosa",
+                    "restaurant_id": restaurant_id, "restaurant": restaurant,
+                    "quantity": 2, "unit_price": 120,
+                }]},
+            },
+            "TG-USUAL-CANCELLED": {
+                "order_id": "TG-USUAL-CANCELLED", "token": self.t, "status": "CANCELLED",
+                "created_at": "2026-12-12T10:00:00+00:00",
+                "cart": {"items": [{
+                    "dish_id": "D-USUAL-2", "name": "Cancelled Dish",
+                    "restaurant_id": restaurant_id, "restaurant": restaurant,
+                    "quantity": 1, "unit_price": 90,
+                }]},
+            },
+            "TG-USUAL-OTHER": {
+                "order_id": "TG-USUAL-OTHER", "token": other, "status": "DELIVERED",
+                "created_at": "2026-12-13T10:00:00+00:00",
+                "cart": {"items": [{
+                    "dish_id": "D-PRIVATE", "name": "Another User Dish",
+                    "restaurant_id": restaurant_id, "restaurant": restaurant,
+                    "quantity": 5, "unit_price": 80,
+                }]},
+            },
+        })
+        result = c.get_order_preferences(self.t, restaurant)
+        self.assertEqual(result["orders_considered"], 2)
+        self.assertEqual(len(result["usuals"]), 1)
+        usual = result["usuals"][0]
+        self.assertEqual(usual["dish_id"], "D-USUAL-1")
+        self.assertEqual(usual["times_ordered"], 2)
+        self.assertEqual(usual["total_quantity"], 3)
+
+    def test_preference_memory_rejects_invalid_limit(self):
+        with self.assertRaisesRegex(c.CommerceError, "limit must be between"):
+            c.get_order_preferences(self.t, limit=0)
+
+
+
 if __name__ == "__main__":
     unittest.main()
