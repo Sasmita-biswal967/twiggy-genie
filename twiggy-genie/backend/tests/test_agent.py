@@ -422,12 +422,18 @@ class AgentTests(unittest.TestCase):
         self.assertIn("action as well as the item", result["reply"])
 
     def test_explicit_cart_item_name_allows_targeted_removal(self):
-        dishes = [
-            item for item in c.DISHES.values()
-            if c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
-            and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
-            and c.allowed(item, c.profile_for(self.token))
-        ][:2]
+        dishes = []
+        for item in c.DISHES.values():
+            if (
+                c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+                and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
+                and c.allowed(item, c.profile_for(self.token))
+                and all(item["name"] != existing["name"] for existing in dishes)
+            ):
+                dishes.append(item)
+            if len(dishes) == 2:
+                break
+        self.assertEqual(len(dishes), 2)
         for dish in dishes:
             c.add_to_cart(self.token, dish["id"], 1)
         target = dishes[0]
