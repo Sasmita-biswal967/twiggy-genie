@@ -362,6 +362,35 @@ def set_cart_item_quantity(token: str, dish_id: str, quantity: int) -> dict:
     return view_cart(token)
 
 
+
+def replace_cart_item(token: str, old_dish_id: str, new_dish_id: str) -> dict:
+    """Atomically replace one cart item, preserving its quantity and all cart constraints."""
+    profile = profile_for(token)
+    cart = CARTS.setdefault(token, {})
+    if old_dish_id not in cart:
+        raise CommerceError("Dish to replace is not in your cart")
+    replacement = DISHES.get(new_dish_id)
+    if replacement is None:
+        raise CommerceError("Replacement dish not found")
+    restaurant = RESTAURANTS[replacement["restaurant_id"]]
+    if not restaurant["is_open"]:
+        raise CommerceError("Replacement restaurant is closed and cannot accept orders")
+    if not allowed(replacement, profile):
+        raise CommerceError("Replacement dish violates your dietary or allergen profile")
+
+    quantity = cart[old_dish_id]
+    candidate = dict(cart)
+    candidate.pop(old_dish_id)
+    candidate[new_dish_id] = candidate.get(new_dish_id, 0) + quantity
+    total = sum(DISHES[item_id]["price"] * count for item_id, count in candidate.items())
+    if total > profile["budget"]:
+        raise CommerceError(f"Replacement would make cart total ₹{total}, exceeding your budget of ₹{profile['budget']}")
+
+    CARTS[token] = candidate
+    _save_record("cart", token, candidate)
+    return view_cart(token)
+
+
 def view_cart(token: str) -> dict:
     profile = profile_for(token)
     items = []
