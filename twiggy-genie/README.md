@@ -144,7 +144,7 @@ TOKEN=$(curl -sS -X POST "$API/api/eval/token" \
 1. Select **Streamable HTTP** as the transport.
 2. Enter the MCP endpoint above.
 3. Add the HTTP header `Authorization: Bearer <TOKEN>` using the token returned by the eval-token request.
-4. Connect and inspect the tools. The required tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. `update_cart_item` is also exposed for exact quantity changes.
+4. Connect and inspect the tools. The required tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. `update_cart_item` is also exposed for exact quantity changes/removal, and `replace_cart_item` performs a validated atomic dish swap.
 5. Call `preview_order` before `place_order`. Use the exact returned confirmation ID; it expires after five minutes and is single-use. For totals above ₹2,000, a separate second approval is required.
 
 Treat the token like a password. Do not commit it, paste it into public issues, or reuse one user's token for another test user.
