@@ -42,6 +42,84 @@ def _requested_max_eta(body: Chat) -> int | None:
     return limits[-1] if limits else None
 
 
+def _cart_edit_clarification(
+    message: str,
+    history: list[dict[str, str]],
+    cart: dict[str, Any],
+    tool_name: str,
+    args: dict[str, Any],
+) -> str | None:
+    """Reject model-proposed cart mutations when the user's referent or intent is unclear."""
+    text = re.sub(r"^\s*\d+[.)]\s*", "", message.strip().lower())
+    items = cart.get("items", [])
+    pronoun = re.search(r"\b(?:that|it|this|one)\b", text) is not None
+
+    # A short noun-only answer cannot satisfy a prior question asking for both
+    # the item and the requested change.
+    previous_assistant = next(
+        (
+            str(item.get("content") or item.get("text") or "").lower()
+            for item in reversed(history)
+            if item.get("role") == "assistant"
+        ),
+        "",
+    )
+    if (
+        ("what would you like changed" in previous_assistant
+         or "what would you like to change it to" in previous_assistant)
+        and len(text.split()) <= 2
+        and not re.search(r"\b(?:remove|delete|replace|swap|change|make|set|increase|decrease|add)\b", text)
+    ):
+        return "I still need the action as well as the item. Do you want to remove it, change its quantity, or replace it with another dish?"
+
+    # Prefer an exact dish name from the current cart. Never trust a stale
+    # conversational reference when the current cart has changed.
+    def dish_is_named(item: dict[str, Any]) -> bool:
+        name = str(item.get("name") or "").lower()
+        base_name = re.sub(r"\s*\([^)]*\)", "", name).strip()
+        variants = [name, base_name]
+        for variant in variants:
+            if variant and re.search(rf"(?<!\w){re.escape(variant)}(?!\w)", text):
+                return True
+        # Menu variants often append labels such as "(Special)" or "(Large)".
+        # Accept a distinctive word from a menu variant; if it matches
+        # multiple cart items, the guard below asks the user to disambiguate.
+        words = re.findall(r"[a-z0-9]+", base_name)
+        return any(
+            re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text)
+            for word in words
+        )
+
+    named_items = [item for item in items if dish_is_named(item)]
+    target_key = "dish_id" if tool_name == "update_cart_item" else "old_dish_id"
+    requested_id = args.get(target_key)
+    if len(named_items) > 1:
+        return "Which exact cart item do you mean? Please name the dish so I don't change the wrong one."
+    if named_items:
+        if str(named_items[0].get("dish_id")) != str(requested_id):
+            return "I may have identified a different cart item. Please name the exact dish you want me to change."
+    elif pronoun and len(items) > 1:
+        return "Which cart item do you mean? Your cart has more than one item, so I won't change anything until you specify the dish."
+
+    if tool_name == "replace_cart_item":
+        if not named_items and not (
+            len(items) == 1 and pronoun
+            and re.search(r"\b(?:swap|replace)\b", text)
+        ):
+            return "Which cart item should I replace, and what dish would you like instead?"
+        if not re.search(r"\b(?:with|for|to)\b", text):
+            return "What would you like to replace that dish with?"
+    elif tool_name == "update_cart_item":
+        quantity = args.get("quantity")
+        if re.fullmatch(r"(?:please\s+)?(?:change|modify|update)\s+(?:that|it|this|the item|the dish)[.!? ]*", text):
+            return "What change would you like—remove the item or set a new quantity?"
+        if not named_items and not pronoun and len(items) > 1:
+            return "Which cart item should I update? Please name the dish."
+        if quantity == 0 and len(items) > 1 and not named_items:
+            return "Which cart item should I remove? Please name the dish."
+    return None
+
+
 def _fallback(token: str, message: str, profile: dict[str, Any]) -> dict[str, Any]:
     low = message.strip().lower()
     if re.fullmatch(r"(hi|hello|hey|good morning|good afternoon|good evening)[!. ]*", low):
@@ -295,6 +373,27 @@ def chat(
             calls = response.function_calls or []
             if not calls:
                 break
+            # Refresh between model tool rounds: earlier calls may have changed
+            # the cart, so no later edit may rely on the initial snapshot.
+            current_cart = c.view_cart(token)
+
+            # Preflight every mutation in the model's batch before executing any
+            # call, so an ambiguous edit cannot partially mutate the cart.
+            for call in calls:
+                if call.name in ("update_cart_item", "replace_cart_item"):
+                    clarification = _cart_edit_clarification(
+                        body.message, body.history, current_cart, call.name,
+                        dict(call.args or {}),
+                    )
+                    if clarification:
+                        result = {
+                            "reply": clarification,
+                            "tool_trace": trace,
+                            "agent_mode": "gemini",
+                        }
+                        if idempotency_key is not None:
+                            c.complete_chat_request(token, idempotency_key, request_hash, result)
+                        return result
 
             # Keep Gemini's function-call turn in the conversation history.
             model_content = response.candidates[0].content
