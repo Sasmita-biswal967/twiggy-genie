@@ -85,7 +85,7 @@ def _cart_edit_clarification(
         # Accept the distinctive base dish name, but not a single generic word
         # when the cart contains several possible matches.
         words = re.findall(r"[a-z0-9]+", base_name)
-        return len(words) >= 2 and all(
+        return any(
             re.search(rf"(?<!\\w){re.escape(word)}(?!\\w)", text)
             for word in words
         )
