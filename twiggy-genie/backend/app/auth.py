@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 
@@ -340,7 +340,7 @@ def _login(body: PasswordLogin) -> dict:
 
 
 @router.get("/me")
-def current_account(authorization: str | None = None):
+def current_account(authorization: str | None = Header(default=None)):
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(401, "Bearer token required")
     token = authorization.split(" ", 1)[1]
