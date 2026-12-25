@@ -579,10 +579,10 @@ def get_order_preferences(token: str, restaurant_name: str | None = None,
     usuals = sorted(
         totals.values(),
         key=lambda item: (
-            -item["times_ordered"], -item["total_quantity"],
+            item["times_ordered"], item["total_quantity"],
             item["last_ordered_at"],
         ),
-        reverse=False,
+        reverse=True,
     )[:limit]
     return {
         "orders_considered": eligible_orders,
