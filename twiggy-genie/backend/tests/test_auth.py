@@ -117,6 +117,16 @@ class AuthApiTests(unittest.TestCase):
         })
         self.assertEqual(login.status_code, 200, login.text)
 
+    def test_current_account_returns_identity_from_bearer_token(self):
+        session = self._register()
+        response = self.client.get(
+            "/api/auth/me",
+            headers={"Authorization": "Bearer " + session["token"]},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["full_name"], "Test User")
+        self.assertEqual(response.json()["email"], "test@example.com")
+
     def test_profile_update_keeps_bearer_auth(self):
         session = self._register()
         response = self.client.patch(
