@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 
 const API = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '');
 type Profile = { diet: string; city: string; allergens: string[]; budget: number; address: string; lat: number | null; lng: number | null };
+type AccountUser = { full_name: string; email: string; email_verified?: boolean };
 type Restaurant = { id: string; name: string; city: string; cuisine: string; rating: number; is_open: boolean; price_band: number; eta_minutes: number };
 type Dish = { id: string; name: string; price: number; rating: number; spice_level: number; allergens: string[]; veg_type: string; jain_friendly: boolean; eta_minutes: number };
 type CartItem = { dish_id: string; name: string; restaurant: string; quantity: number; unit_price: number; line_total: number };
@@ -19,6 +20,7 @@ const money = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency',
 
 export default function Home() {
   const [token, setToken] = useState('');
+  const [accountUser, setAccountUser] = useState<AccountUser | null>(null);
   const [authMode, setAuthMode] = useState<'register' | 'login' | 'forgot' | 'reset'>('login');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [fullName, setFullName] = useState('');
@@ -130,6 +132,10 @@ export default function Home() {
   function acceptSession(data: any) {
     setToken(data.token);
     window.localStorage.setItem('twiggy-token', data.token);
+    if (data.user) {
+      setAccountUser(data.user as AccountUser);
+      window.localStorage.setItem('twiggy-user', JSON.stringify(data.user));
+    }
     if (data.profile) {
       const next: Profile = {
         diet: data.profile.diet || 'veg', city: data.profile.city || 'Bengaluru',
@@ -166,8 +172,19 @@ export default function Home() {
 
   useEffect(() => {
     const savedToken = window.localStorage.getItem('twiggy-token');
+    const savedUser = window.localStorage.getItem('twiggy-user');
     if (savedToken) setToken(savedToken);
+    if (savedUser) {
+      try { setAccountUser(JSON.parse(savedUser) as AccountUser); }
+      catch { window.localStorage.removeItem('twiggy-user'); }
+    }
   }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(''), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     const savedTheme = window.localStorage.getItem('twiggy-theme');
@@ -209,6 +226,8 @@ export default function Home() {
 
   function signOut() {
     window.localStorage.removeItem('twiggy-token');
+    window.localStorage.removeItem('twiggy-user');
+    setAccountUser(null);
     setToken(''); setCart(null); setPreview(null); setOrders([]);
     setAuthMode('login'); setNotice('You have been signed out.');
   }
@@ -444,7 +463,7 @@ export default function Home() {
 
   return (
     <main className="app-page">
-      <header className="app-topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><div className="delivery-location"><span className="location-pin">⌖</span><div><small>DELIVERING IN</small><b>{profile.city}</b></div></div><div className="top-actions"><button type="button" className="theme-toggle app-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}><span aria-hidden="true">{theme === 'light' ? '☾' : '☀'}</span><span>{theme === 'light' ? 'Dark' : 'Light'}</span></button><span className="secure-pill"><i /> Profile protected</span><button className="avatar-button" onClick={signOut} aria-label="Sign out" title="Sign out">S</button></div></header>
+      <header className="app-topbar"><a className="wordmark" href="#"><span className="brand-symbol">✳</span> twiggy<span>genie</span></a><div className="delivery-location"><span className="location-pin">⌖</span><div><small>DELIVERING IN</small><b>{profile.city}</b></div></div><div className="top-actions"><button type="button" className="theme-toggle app-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}><span aria-hidden="true">{theme === 'light' ? '☾' : '☀'}</span><span>{theme === 'light' ? 'Dark' : 'Light'}</span></button><span className="secure-pill"><i /> Profile protected</span><button className="avatar-button" onClick={()=>{setProfileDraft(profile);setActiveTab('settings');}} aria-label="Open profile" title="Open profile">{accountUser?.full_name?.trim()?.charAt(0)?.toUpperCase() || 'S'}</button></div></header>
       <div className="app-shell">
         <aside className="left-rail"><div className="rail-label">YOUR SPACE</div><button className={activeTab==='discover'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('discover')}><span>⌂</span> Discover</button><button className={activeTab==='genie'?'rail-link active':'rail-link'} onClick={()=>setActiveTab('genie')}><span>✳</span> Ask Genie</button><button className={activeTab==='orders'?'rail-link active':'rail-link'} onClick={()=>{setActiveTab('orders');for(const order of orders)void refreshOrder(order.order_id);}}><span>▤</span> Orders <small className="orders-count">{orders.length}</small></button><button className={activeTab==='settings'?'rail-link active':'rail-link'} onClick={()=>{setProfileDraft(profile);setActiveTab('settings');}}><span>⚙</span> Profile & preferences</button><div className="rail-divider" /><div className="rail-label">YOUR PREFERENCES</div><div className="preference-card"><span className="preference-icon">♧</span><div><b>{profile.diet}</b><small>Diet preference</small></div><span className="preference-check">✓</span></div><div className="preference-card"><span className="preference-icon">₹</span><div><b>{money(profile.budget)}</b><small>Order budget</small></div></div><div className="preference-card"><span className="preference-icon">⌖</span><div><b>{profile.city}</b><small>Delivery city</small></div></div><div className="rail-tip"><span>✦ GENIE TIP</span><p>Tell Genie your mood, budget or craving. It’ll find a match.</p><button onClick={()=>sendMessage('Recommend a highly rated meal within my budget.')}>Find my next meal ↗</button></div></aside>
 
@@ -461,6 +480,9 @@ export default function Home() {
           </> : activeTab==='genie' ? <section className="genie-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR AI FOOD CONCIERGE</span><h1>Talk cravings.<br /><em>Meet your match.</em></h1><p>Genie searches your city, checks your food preferences and helps you build your cart.</p></div><div className="chat-card"><div className="chat-card-head"><div className="genie-avatar">✳</div><div><b>Genie Assistant</b><small><i /> Connected to Twiggy commerce</small></div><span className="powered-by">GEMINI · LIVE</span></div><div className="chat-messages">{messages.map((m,i)=><div className={`chat-message ${m.role}`} key={i}><div className="chat-face">{m.role==='assistant'?'✳':'S'}</div><div className="chat-message-body"><div className="chat-bubble">{m.text}</div>{m.trace?.length? <div className="trace-list"><span>TOOL ACTIVITY</span>{m.trace.map((t,j)=><b key={t+j}>✓ {t.replaceAll('_',' ')}</b>)}</div>:null}</div></div>)}{busy&&<div className="thinking"><span /><span /><span /> Genie is thinking through the options…</div>}</div><div className="suggested-prompts">{quickPrompts.map(p=><button key={p} onClick={()=>sendMessage(p)} disabled={busy}>{p}</button>)}</div><form className="chat-compose" onSubmit={e=>{e.preventDefault();void sendMessage();}}><input value={input} onChange={e=>setInput(e.target.value)} placeholder="Tell Genie what you're craving…" disabled={busy}/><button disabled={busy||!input.trim()} aria-label="Send message">↗</button></form><div className="chat-footnote">Genie can suggest and prepare your order. You approve every checkout.</div></div></section> : activeTab==='orders' ? <section className="orders-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR ORDERS</span><h1>Every order,<br /><em>in the loop.</em></h1><p>Track live progress, review your order and cancel while it is still eligible.</p></div>{orders.length===0?<div className="orders-empty"><div>▤</div><b>No orders in this session yet</b><p>Once you place an order, it will appear here with its live status. Orders placed before this tracking view was added are not automatically imported.</p><button onClick={()=>setActiveTab('discover')}>Discover restaurants ↗</button></div>:<div className="orders-list">{orders.map(order=>{const stages=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'];const current=stages.indexOf(order.status);return <article className="tracked-order" key={order.order_id}><div className="tracked-order-head"><div><span className="eyebrow">ORDER CONFIRMED</span><h2>{order.order_id}</h2><small>{order.created_at?new Date(order.created_at).toLocaleString():'Just placed'}</small></div><span className={`status-pill ${order.status==='DELIVERED'?'complete':order.status==='CANCELLED'?'cancelled':''}`}>{order.status.replaceAll('_',' ')}</span></div><div className="order-progress">{stages.map((stage,index)=><div className={`order-stage ${current>=index?'reached':''}`} key={stage}><span>{current>index?'✓':index+1}</span><small>{stage.replaceAll('_',' ')}</small></div>)}</div>{order.status==='CANCELLED'?<p className="order-status-note">This order has been cancelled.</p>:order.status==='DELIVERED'?<p className="order-status-note">Your order has been delivered. Enjoy!</p>:<p className="order-status-note">{order.status==='PLACED'?'Waiting for restaurant acceptance.':order.status==='ACCEPTED'?'The restaurant has accepted your order.':order.status==='PREPARING'?'Your food is being prepared.':'Your order is on its way.'}</p>}<div className="tracked-order-meta"><span>Total <b>{money(order.total ?? order.cart?.total ?? 0)}</b></span><span>ETA <b>{order.eta_minutes ?? order.cart?.eta_minutes ?? '—'} min</b></span><button disabled={trackingBusy} onClick={()=>void refreshOrder(order.order_id)}>↻ Refresh status</button></div>{['PLACED','ACCEPTED'].includes(order.status)&&<button className="cancel-order-btn" disabled={trackingBusy} onClick={()=>void cancelOrder(order.order_id)}>Cancel order</button>}</article>})}</div>}</section> : <section className="settings-workspace">
             <div className="genie-heading"><span className="eyebrow"><i /> YOUR ACCOUNT SETTINGS</span><h1>Your food,<br /><em>your preferences.</em></h1><p>Update these any time. Genie and checkout will use your latest saved choices.</p></div>
             <form className="settings-card" onSubmit={saveProfile}>
+              <div className="settings-section-title"><div><span className="eyebrow">ACCOUNT DETAILS</span><h2>{accountUser?.full_name || 'Your account'}</h2><p>{accountUser?.email || 'Signed-in account'}</p></div><span className="settings-symbol">◎</span></div>
+              <div className="settings-actions"><button type="button" className="text-btn" onClick={signOut}>Sign out</button></div>
+              <div className="settings-divider" />
               <div className="settings-section-title"><div><span className="eyebrow">FOOD & SAFETY</span><h2>How you like to eat</h2></div><span className="settings-symbol">🥗</span></div>
               <label htmlFor="pref-diet">Diet preference</label><select id="pref-diet" value={profileDraft.diet} onChange={e=>setProfileDraft(p=>({...p,diet:e.target.value}))}><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option></select>
               <label htmlFor="pref-allergens">Allergies / ingredients to avoid <small>comma separated</small></label><input id="pref-allergens" value={profileDraft.allergens.join(', ')} onChange={e=>setProfileDraft(p=>({...p,allergens:e.target.value.split(',').map(x=>x.trim()).filter(Boolean)}))} placeholder="e.g. peanuts, dairy, gluten" />
@@ -468,10 +490,8 @@ export default function Home() {
               <div className="settings-section-title"><div><span className="eyebrow">BUDGET & DELIVERY</span><h2>Where to deliver</h2></div><span className="settings-symbol">⌖</span></div>
               <div className="settings-grid"><div><label htmlFor="pref-city">City</label><input id="pref-city" value={profileDraft.city} onChange={e=>setProfileDraft(p=>({...p,city:e.target.value}))} required maxLength={100} /></div><div><label htmlFor="pref-budget">Maximum order budget</label><div className="input-prefix"><span>₹</span><input id="pref-budget" type="number" min="1" max="100000" value={profileDraft.budget} onChange={e=>setProfileDraft(p=>({...p,budget:Number(e.target.value)}))} required /></div></div></div>
               <label htmlFor="pref-address">Delivery address</label><input id="pref-address" value={profileDraft.address} onChange={e=>setProfileDraft(p=>({...p,address:e.target.value}))} maxLength={500} placeholder="House number, street, area" />
-              <p className="settings-help">Optional coordinates improve the estimated travel time. Enter both or leave both blank.</p>
-              <div className="settings-grid"><div><label htmlFor="pref-lat">Latitude</label><input id="pref-lat" type="number" step="any" min="-90" max="90" value={profileDraft.lat ?? ''} onChange={e=>setProfileDraft(p=>({...p,lat:e.target.value===''?null:Number(e.target.value)}))} /></div><div><label htmlFor="pref-lng">Longitude</label><input id="pref-lng" type="number" step="any" min="-180" max="180" value={profileDraft.lng ?? ''} onChange={e=>setProfileDraft(p=>({...p,lng:e.target.value===''?null:Number(e.target.value)}))} /></div></div>
+              <p className="settings-help">Enter your complete delivery address, including house or flat number, street, area and landmark. Coordinates are handled internally and are not required from you.</p>
               <div className="settings-actions"><button className="primary-btn" type="submit" disabled={savingProfile}>{savingProfile?'Saving…':'Save preferences'} <span>↗</span></button><button type="button" className="text-btn" onClick={()=>setProfileDraft(profile)} disabled={savingProfile}>Discard changes</button></div>
-              {notice&&<p className="settings-notice" role="status">{notice}</p>}
             </form>
           </section>}
         </section>
