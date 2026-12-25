@@ -93,6 +93,10 @@ export default function Home() {
   useEffect(() => {
     if (!token) return;
     void refreshCart(); void loadRestaurants(); void loadOrders();
+    void request('/api/auth/me').then((data: AccountUser) => {
+      setAccountUser(data);
+      window.localStorage.setItem('twiggy-user', JSON.stringify(data));
+    }).catch(() => { /* Keep cached account identity if this optional endpoint is unavailable. */ });
     void request('/api/profile').then((data: Profile) => {
       const next = { ...data, allergens: data.allergens || [], address: data.address || '', lat: data.lat ?? null, lng: data.lng ?? null };
       setProfile(next); setProfileDraft(next);
