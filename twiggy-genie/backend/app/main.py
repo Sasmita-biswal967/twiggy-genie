@@ -301,6 +301,12 @@ try:
         return c.replace_cart_item(mcp_token(ctx), old_dish_id, new_dish_id)
 
     @mcp.tool()
+    def get_order_preferences(ctx: Context, restaurant_name: Optional[str] = None,
+                              limit: int = 5) -> dict:
+        """Retrieve this authenticated user's most frequently ordered dishes from non-cancelled orders, optionally filtered by restaurant."""
+        return c.get_order_preferences(mcp_token(ctx), restaurant_name, limit)
+
+    @mcp.tool()
     def view_cart(ctx: Context) -> dict:
         """View the authenticated user's cart and total."""
         return c.view_cart(mcp_token(ctx))
