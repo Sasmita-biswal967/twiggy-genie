@@ -737,6 +737,29 @@ def chat(
         if idempotency_key is not None:
             c.complete_chat_request(token, idempotency_key, request_hash, result)
 
+
+
+        return result
+    except c.CommerceError as exc:
+        result = {"reply": str(exc), "tool_trace": trace if "trace" in locals() else [], "agent_mode": "gemini"}
+        if idempotency_key is not None:
+            c.complete_chat_request(token, idempotency_key, request_hash, result)
+        return result
+    except Exception as exc:
+        # Expose the provider's diagnostic text for debugging, but never return
+        # environment variables or request headers (which may contain secrets).
+        detail = str(exc).replace(api_key, "[REDACTED]") if api_key else str(exc)
+        result = {
+            "reply": "Gemini request failed. Check the diagnostic field for the provider error.",
+            "tool_trace": trace if "trace" in locals() else [],
+            "agent_mode": "gemini",
+            "error_type": type(exc).__name__,
+            "diagnostic": detail[:1200],
+        }
+        if idempotency_key is not None:
+            c.complete_chat_request(token, idempotency_key, request_hash, result)
+        return result
+
 @router.post("/api/chat/stream")
 async def chat_stream(
     body: Chat,
@@ -798,25 +821,3 @@ async def chat_stream(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
-
-
-        return result
-    except c.CommerceError as exc:
-        result = {"reply": str(exc), "tool_trace": trace if "trace" in locals() else [], "agent_mode": "gemini"}
-        if idempotency_key is not None:
-            c.complete_chat_request(token, idempotency_key, request_hash, result)
-        return result
-    except Exception as exc:
-        # Expose the provider's diagnostic text for debugging, but never return
-        # environment variables or request headers (which may contain secrets).
-        detail = str(exc).replace(api_key, "[REDACTED]") if api_key else str(exc)
-        result = {
-            "reply": "Gemini request failed. Check the diagnostic field for the provider error.",
-            "tool_trace": trace if "trace" in locals() else [],
-            "agent_mode": "gemini",
-            "error_type": type(exc).__name__,
-            "diagnostic": detail[:1200],
-        }
-        if idempotency_key is not None:
-            c.complete_chat_request(token, idempotency_key, request_hash, result)
-        return result
