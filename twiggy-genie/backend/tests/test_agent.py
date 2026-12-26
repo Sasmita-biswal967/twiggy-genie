@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from app import commerce as c
-from app.agent import Chat, _requested_max_eta, chat
+from app.agent import Chat, _requested_max_eta, _requested_max_price, _mutation_confirmation_clarification, _is_explicit_single_action_confirmation, chat
 
 
 class FakePart:
@@ -447,6 +447,37 @@ class AgentTests(unittest.TestCase):
         cart = c.view_cart(self.token)
         self.assertEqual([item["dish_id"] for item in cart["items"]], [dishes[1]["id"]])
         self.assertEqual(result["tool_trace"], ["update_cart_item"])
+
+
+
+    def test_requested_max_price_is_extracted_from_under_constraint(self):
+        body = Chat(message="Find a vegetarian dish under ₹300.")
+        self.assertEqual(_requested_max_price(body), 300)
+
+    def test_bare_yes_after_multiple_options_is_not_mutation_confirmation(self):
+        history = [{"role": "assistant", "content": "Would you like to explore other dishes, or proceed with your current cart?"}]
+        cart = {"items": [{"dish_id": "D1", "name": "Paneer"}, {"dish_id": "D2", "name": "Dosa"}]}
+        clarification = _mutation_confirmation_clarification("yes", history, cart, "add_to_cart")
+        self.assertIsNotNone(clarification)
+
+    def test_yes_can_confirm_one_specific_replacement_offer(self):
+        history = [{"role": "assistant", "content": "Would you like to replace your current dish with Medu Vada (Large)?"}]
+        cart = {"items": [{"dish_id": "D1", "name": "Mysore Masala Dosa"}]}
+        self.assertTrue(_is_explicit_single_action_confirmation("yes", history, cart, "replace_cart_item"))
+        self.assertIsNone(_mutation_confirmation_clarification("yes", history, cart, "replace_cart_item"))
+
+    def test_under_price_limit_blocks_expensive_add_even_if_model_calls_tool(self):
+        dish = next(item for item in c.DISHES.values()
+                    if item["price"] > 300
+                    and c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+                    and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
+                    and c.allowed(item, c.profile_for(self.token)))
+        call = pytypes.SimpleNamespace(name="add_to_cart", args={"dish_id": dish["id"], "quantity": 1})
+        before = c.view_cart(self.token)
+        result = self._run_mocked_agent("Add one vegetarian dish under ₹300.", [call],
+                                        "I could not add that dish.")
+        self.assertEqual(c.view_cart(self.token), before)
+        self.assertIn("add_to_cart", result["tool_trace"])
 
 
 
