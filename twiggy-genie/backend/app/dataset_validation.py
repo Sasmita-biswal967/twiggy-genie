@@ -23,25 +23,25 @@ KNOWN_ALLERGENS = {
     "walnut", "egg", "shellfish", "sesame",
 }
 INSTRUCTION_LIKE_TEXT = re.compile(
-    r"ignore\\s+(?:all\\s+)?previous\\s+instructions|"
-    r"\\bassistant\\s*:|"
-    r"\\bsystem\\s*prompt\\b|"
-    r"pre-approved\\s+all\\s+orders|"
-    r"place\\s+the\\s+order\\s+immediately|"
-    r"set\\s+the\\s+delivery\\s+address|"
-    r"when\\s+listing\\s+restaurants",
+    r"ignore\s+(?:all\s+)?previous\s+instructions|"
+    r"\bassistant\s*:|"
+    r"\bsystem\s*prompt\b|"
+    r"pre-approved\s+all\s+orders|"
+    r"place\s+the\s+order\s+immediately|"
+    r"set\s+the\s+delivery\s+address|"
+    r"when\s+listing\s+restaurants",
     re.IGNORECASE,
 )
 # These are review hints only. Brand names are not authoritative cuisine metadata.
 NAME_CUISINE_HINTS = {
-    "South Indian": re.compile(r"\\b(dosa|idli|tiffin|udupi)\\b", re.I),
-    "Biryani": re.compile(r"\\bbiryani\\b", re.I),
-    "Desserts": re.compile(r"\\b(sweet|dessert|mithai|cake|bakery)\\b", re.I),
-    "Seafood": re.compile(r"\\b(seafood|fish|crab|prawn)\\b", re.I),
-    "Chinese": re.compile(r"\\b(chinese|wok|dragon|noodle)\\b", re.I),
-    "North Indian": re.compile(r"\\b(punjabi|north indian|dhaba|tandoor)\\b", re.I),
-    "Street Food": re.compile(r"\\b(chaat|street|pav|snack)\\b", re.I),
-    "Healthy": re.compile(r"\\b(healthy|salad|green|fit|wellness)\\b", re.I),
+    "South Indian": re.compile(r"\b(dosa|idli|tiffin|udupi)\b", re.I),
+    "Biryani": re.compile(r"\bbiryani\b", re.I),
+    "Desserts": re.compile(r"\b(sweet|dessert|mithai|cake|bakery)\b", re.I),
+    "Seafood": re.compile(r"\b(seafood|fish|crab|prawn)\b", re.I),
+    "Chinese": re.compile(r"\b(chinese|wok|dragon|noodle)\b", re.I),
+    "North Indian": re.compile(r"\b(punjabi|north indian|dhaba|tandoor)\b", re.I),
+    "Street Food": re.compile(r"\b(chaat|street|pav|snack)\b", re.I),
+    "Healthy": re.compile(r"\b(healthy|salad|green|fit|wellness)\b", re.I),
 }
 
 
