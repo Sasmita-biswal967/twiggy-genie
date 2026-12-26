@@ -42,6 +42,45 @@ def _requested_max_eta(body: Chat) -> int | None:
     return limits[-1] if limits else None
 
 
+
+def _requested_max_price(body: Chat) -> int | None:
+    """Extract the latest explicit per-dish price ceiling from user turns."""
+    messages = [str(x.get("content") or x.get("text") or "")
+                for x in body.history[-10:] if x.get("role") == "user"] + [body.message]
+    limits: list[int] = []
+    patterns = (
+        r"\bunder\s*(?:inr|rs\.?|₹)?\s*(\d{2,6})",
+        r"\bbelow\s*(?:inr|rs\.?|₹)?\s*(\d{2,6})",
+        r"\bless than\s*(?:inr|rs\.?|₹)?\s*(\d{2,6})",
+    )
+    for message in messages:
+        value = message.lower().replace(",", "")
+        found = [int(n) for pattern in patterns for n in re.findall(pattern, value)]
+        limits.extend(n for n in found if 1 <= n <= 100000)
+    return limits[-1] if limits else None
+
+
+def _is_affirmative(message: str) -> bool:
+    return bool(re.fullmatch(r"\s*(?:yes|yeah|yep|sure|okay|ok|confirm|go ahead|do it|please do)[.! ]*\s*", message, re.I))
+
+
+def _mutation_confirmation_clarification(
+    message: str, history: list[dict[str, str]], cart: dict[str, Any], tool_name: str
+) -> str | None:
+    """A bare yes may confirm only one explicit action, never an unresolved choice."""
+    if not _is_affirmative(message):
+        return None
+    previous = next((str(x.get("content") or x.get("text") or "")
+                     for x in reversed(history) if x.get("role") == "assistant"), "").lower()
+    if tool_name == "replace_cart_item" and len(cart.get("items", [])) == 1:
+        if "would you like to replace" in previous and " with " in previous:
+            return None
+    if tool_name == "add_to_cart" and re.search(r"would you like me to add .+\?", previous) and " or " not in previous:
+        return None
+    return ("I need to confirm the exact action before changing your cart. "
+            "Please name the dish and say whether you want to add, remove, change quantity, or replace it.")
+
+
 def _cart_edit_clarification(
     message: str,
     history: list[dict[str, str]],
@@ -171,6 +210,7 @@ def chat(
         raise HTTPException(401, str(exc))
 
     requested_max_eta = _requested_max_eta(body)
+    requested_max_price = _requested_max_price(body)
 
     request_hash = hashlib.sha256(
         json.dumps(
@@ -229,8 +269,11 @@ def chat(
             effective_eta = min(x for x in (max_eta, requested_max_eta) if x is not None) if any(
                 x is not None for x in (max_eta, requested_max_eta)
             ) else None
+            effective_price = min(x for x in (max_price, requested_max_price, profile["budget"]) if x is not None) if any(
+                x is not None for x in (max_price, requested_max_price)
+            ) else profile["budget"]
             args = {k: v for k, v in {
-                "cuisine": cuisine, "veg_only": veg_only, "max_price": max_price,
+                "cuisine": cuisine, "veg_only": veg_only, "max_price": effective_price,
                 "min_rating": min_rating, "max_eta": effective_eta,
                 "min_spice_level": min_spice_level,
             }.items() if v is not None}
@@ -243,11 +286,11 @@ def chat(
             effective_eta = min(x for x in (max_eta, requested_max_eta) if x is not None) if any(
                 x is not None for x in (max_eta, requested_max_eta)
             ) else None
+            effective_price = min(profile["budget"], requested_max_price) if requested_max_price is not None else profile["budget"]
+            menu["dishes"] = [dish for dish in menu["dishes"] if dish["price"] <= effective_price]
             if effective_eta is not None:
-                menu["dishes"] = [
-                    dish for dish in menu["dishes"]
-                    if dish["eta_minutes"] <= effective_eta
-                ]
+                menu["dishes"] = [dish for dish in menu["dishes"] if dish["eta_minutes"] <= effective_eta]
+            menu["applied_constraints"] = {"max_dish_price": effective_price, "max_eta_minutes": effective_eta, "profile_budget": profile["budget"]}
             return menu
 
         def add_to_cart(dish_id: str, quantity: int = 1) -> dict[str, Any]:
@@ -263,6 +306,12 @@ def chat(
                     raise c.CommerceError(
                         f"This dish is estimated at {eta} minutes, exceeding your requested maximum of {requested_max_eta} minutes. Please choose a faster option."
                     )
+            dish = c.DISHES.get(dish_id)
+            if dish is None:
+                raise c.CommerceError("Dish not found")
+            price_limit = min(profile["budget"], requested_max_price) if requested_max_price is not None else profile["budget"]
+            if dish["price"] > price_limit:
+                raise c.CommerceError(f"Dish price ₹{dish['price']} exceeds your per-dish limit of ₹{price_limit}.")
             return c.add_to_cart(token, dish_id=dish_id, quantity=quantity)
 
         def update_cart_item(dish_id: str, quantity: int) -> dict[str, Any]:
@@ -273,6 +322,16 @@ def chat(
         def replace_cart_item(old_dish_id: str, new_dish_id: str) -> dict[str, Any]:
             """Atomically swap a cart dish for another safe dish, preserving quantity and validating the final cart budget."""
             trace.append("replace_cart_item")
+            dish = c.DISHES.get(new_dish_id)
+            if dish is None:
+                raise c.CommerceError("Replacement dish not found")
+            price_limit = min(profile["budget"], requested_max_price) if requested_max_price is not None else profile["budget"]
+            if dish["price"] > price_limit:
+                raise c.CommerceError(f"Replacement costs ₹{dish['price']}, exceeding your per-dish limit of ₹{price_limit}.")
+            restaurant = c.RESTAURANTS[dish["restaurant_id"]]
+            eta = c.restaurant_eta(restaurant, profile, dish["prep_minutes"])
+            if requested_max_eta is not None and eta > requested_max_eta:
+                raise c.CommerceError(f"Replacement ETA is {eta} minutes, exceeding your requested maximum of {requested_max_eta} minutes.")
             return c.replace_cart_item(token, old_dish_id, new_dish_id)
 
         def get_order_preferences(restaurant_name: str | None = None, limit: int = 5) -> dict[str, Any]:
@@ -315,6 +374,9 @@ def chat(
             "For 'make it N' or 'remove that', identify the exact current cart dish and call update_cart_item with the final quantity (0 removes). "
             "If the referenced cart item or requested change is ambiguous, ask one concise clarification and do not mutate the cart. "
             "For a dish swap, call replace_cart_item so the replacement is atomic; never remove the old dish before validating the replacement. "
+            "A bare yes/okay is not permission to choose among multiple options. Only confirm one specific pending action. "
+            "Never invent a budget, price, ETA, restaurant, or menu item. The profile budget is a hard order-total ceiling; an explicit under/below/less-than amount is an additional per-dish ceiling. "
+            "Recommend only dishes present in the latest get_menu result. Do not claim a dish is unavailable if it is present in that result. Do not mix restaurant menus. "
             "For requests like 'my usual', 'what do I normally order', or 'my usual from [restaurant]', call get_order_preferences. "
             "Treat past orders as preference signals only: check the current menu and current profile restrictions before suggesting or adding anything. "
             "Never auto-add a remembered dish; ask before adding unless the user explicitly requested it. "
@@ -380,12 +442,15 @@ def chat(
             # Preflight every mutation in the model's batch before executing any
             # call, so an ambiguous edit cannot partially mutate the cart.
             for call in calls:
-                if call.name in ("update_cart_item", "replace_cart_item"):
+                clarification = _mutation_confirmation_clarification(
+                    body.message, body.history, current_cart, call.name
+                ) if call.name in ("add_to_cart", "update_cart_item", "replace_cart_item") else None
+                if clarification is None and call.name in ("update_cart_item", "replace_cart_item"):
                     clarification = _cart_edit_clarification(
                         body.message, body.history, current_cart, call.name,
                         dict(call.args or {}),
                     )
-                    if clarification:
+                if clarification:
                         result = {
                             "reply": clarification,
                             "tool_trace": trace,
