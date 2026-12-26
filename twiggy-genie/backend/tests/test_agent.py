@@ -514,9 +514,11 @@ class AgentTests(unittest.TestCase):
         call = pytypes.SimpleNamespace(
             name="add_to_cart", args={"dish_id": another["id"], "quantity": 1}
         )
-        result = self._run_mocked_agent(
-            f"Add {another['name']}.", [call], "Added."
-        )
+        with patch.object(c, "add_to_cart", wraps=c.add_to_cart) as add_spy:
+            result = self._run_mocked_agent(
+                f"Add {another['name']}.", [call], "Added."
+            )
+            add_spy.assert_not_called()
         self.assertEqual(len(c.view_cart(self.token)["items"]), 1)
         self.assertEqual(FakePart.responses[-1]["name"], "add_to_cart")
         self.assertIn("above your saved budget", str(FakePart.responses[-1]["response"]))
