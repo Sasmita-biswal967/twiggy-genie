@@ -547,6 +547,8 @@ def chat(
             # Preflight every mutation in the model's batch before executing any
             # call, so an ambiguous edit cannot partially mutate the cart.
             for call in calls:
+                if call.name not in ("add_to_cart", "update_cart_item", "replace_cart_item"):
+                    continue
                 args_for_check = dict(call.args or {})
                 exact_replacement_confirmation = (
                     call.name == "replace_cart_item"
