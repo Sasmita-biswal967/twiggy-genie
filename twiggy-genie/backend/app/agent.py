@@ -63,7 +63,7 @@ def _requested_less_spicy(body: Chat) -> bool:
         str(item.get("content") or item.get("text") or "")
         for item in body.history[-12:] if item.get("role") == "user"
     ] + [body.message]
-    return any(re.search(r"\\b(?:less spicy|milder|not too spicy)\\b", text, re.I) for text in messages)
+    return any(re.search(r"\b(?:less spicy|milder|not too spicy)\b", text, re.I) for text in messages)
 
 
 def _is_affirmative(message: str) -> bool:
