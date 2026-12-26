@@ -815,8 +815,8 @@ async def chat_stream(
                 "error_type": type(exc).__name__,
             }) + "\n\n"
         finally:
-            if await request.is_disconnected():
-                disconnected.set()
+            # Stop enqueueing once the response scope ends, including cancellation.
+            disconnected.set()
 
     return StreamingResponse(
         events(),
