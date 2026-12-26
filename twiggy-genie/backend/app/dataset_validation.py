@@ -114,8 +114,8 @@ def validate_datasets(
         if not isinstance(price, int) or isinstance(price, bool) or price <= 0:
             errors.append(f"{label}: price must be a positive integer")
         spice = dish.get("spice_level")
-        if not isinstance(spice, int) or isinstance(spice, bool) or not 1 <= spice <= 5:
-            errors.append(f"{label}: spice_level must be an integer from 1 to 5")
+        if not isinstance(spice, int) or isinstance(spice, bool) or not 0 <= spice <= 5:
+            errors.append(f"{label}: spice_level must be an integer from 0 to 5")
         prep = dish.get("prep_minutes")
         if not isinstance(prep, int) or isinstance(prep, bool) or prep <= 0:
             errors.append(f"{label}: prep_minutes must be a positive integer")
