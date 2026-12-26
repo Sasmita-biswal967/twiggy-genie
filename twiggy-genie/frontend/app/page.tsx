@@ -326,6 +326,77 @@ export default function Home() {
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not add item'); }
   }
 
+  async function streamChatRequest(
+    body: { message: string; history: { role: string; content: string }[] },
+    idempotencyKey: string,
+    onText: (delta: string) => void,
+    onTool: (name: string, status: string) => void,
+  ) {
+    const response = await fetch(API + '/api/chat/stream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': idempotencyKey,
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify(body),
+    });
+
+    // Older deployments may not have the streaming route yet. A 404/405 is
+    // returned before orchestration starts, so the same idempotency key is safe.
+    if (response.status === 404 || response.status === 405) {
+      return request('/api/chat', body, { 'Idempotency-Key': idempotencyKey });
+    }
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.detail || `Chat stream failed (${response.status})`);
+    }
+    if (!response.body) throw new Error('Streaming is unavailable in this browser.');
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let result: any = null;
+    let completed = false;
+
+    const consumeFrame = (frame: string) => {
+      const data = frame.split('\\n')
+        .filter(line => line.startsWith('data:'))
+        .map(line => line.slice(5).trim())
+        .join('\\n');
+      if (!data) return;
+      const event = JSON.parse(data);
+      if (event.type === 'text' && typeof event.text === 'string') onText(event.text);
+      else if (event.type === 'tool') onTool(event.name, event.status);
+      else if (event.type === 'done') {
+        result = event.result;
+        completed = true;
+      } else if (event.type === 'error') {
+        throw new Error(event.message || 'The chat stream ended unexpectedly. Check your cart before retrying.');
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split('\\n\\n');
+        buffer = frames.pop() || '';
+        for (const frame of frames) consumeFrame(frame);
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) consumeFrame(buffer);
+    } finally {
+      reader.releaseLock();
+    }
+    if (!completed || !result) {
+      throw new Error('The chat stream disconnected before completion. Check your basket before retrying; the server may still be processing this request.');
+    }
+    return result;
+  }
+
   async function sendMessage(text = input) {
     const message = text.trim();
     if (!message || !token || busy) return;
@@ -370,13 +441,49 @@ export default function Home() {
     if (pending) setChatConfirmation(null);
     try {
       const idempotencyKey = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `tg-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const data = await request('/api/chat', { message, history: messages.slice(-10).map(m => ({ role: m.role, content: m.text })) }, { 'Idempotency-Key': idempotencyKey });
+      const chatBody = { message, history: messages.slice(-10).map(m => ({ role: m.role, content: m.text })) };
+      setMessages(current => [...current, { role: 'assistant', text: '', trace: [] }]);
+      let streamedText = '';
+      const data = await streamChatRequest(
+        chatBody,
+        idempotencyKey,
+        delta => {
+          streamedText += delta;
+          setMessages(current => current.map((item, index) =>
+            index === current.length - 1 && item.role === 'assistant'
+              ? { ...item, text: item.text + delta }
+              : item
+          ));
+        },
+        (name, status) => {
+          setMessages(current => current.map((item, index) => {
+            if (index !== current.length - 1 || item.role !== 'assistant') return item;
+            const trace = [...(item.trace || [])];
+            if (status === 'running') trace.push(`running:${name}`);
+            else {
+              const pendingIndex = trace.lastIndexOf(`running:${name}`);
+              if (pendingIndex >= 0) trace[pendingIndex] = `complete:${name}`;
+              else trace.push(`complete:${name}`);
+            }
+            return { ...item, trace };
+          }));
+        },
+      );
       const replyText = typeof data.reply === 'string' ? data.reply : JSON.stringify(data.reply, null, 2);
       const diagnosticText = typeof data.diagnostic === 'string' && data.diagnostic.trim()
         ? `\\n\\nProvider diagnostic: ${data.error_type || 'Error'} — ${data.diagnostic}`
         : '';
-      setMessages(current => [...current, { role: 'assistant', text: replyText + diagnosticText, trace: data.tool_trace || [] }]);
+      setMessages(current => current.map((item, index) =>
+        index === current.length - 1 && item.role === 'assistant'
+          ? { ...item, text: streamedText || replyText, trace: data.tool_trace || item.trace || [] }
+          : item
+      ));
       if (data.pending_confirmation?.confirmation_id) setChatConfirmation(data.pending_confirmation);
+      if (diagnosticText) setMessages(current => current.map((item, index) =>
+        index === current.length - 1 && item.role === 'assistant'
+          ? { ...item, text: item.text + diagnosticText }
+          : item
+      ));
       await refreshCart();
     } catch (error) {
       setMessages(current => [...current, { role: 'assistant', text: error instanceof Error ? error.message : 'Genie could not complete that request. Please try again.' }]);
