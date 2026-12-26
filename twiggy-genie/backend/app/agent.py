@@ -189,6 +189,12 @@ def _cart_edit_clarification(
             return "Which cart item should I replace, and what dish would you like instead?"
         if not re.search(r"\b(?:with|for|to)\b", text) and not explicit_current_target:
             return "What would you like to replace that dish with?"
+        if explicit_current_target and not _is_affirmative(message):
+            proposed = c.DISHES.get(str(args.get("new_dish_id", "")))
+            proposed_name = str(proposed.get("name", "")).casefold() if proposed else ""
+            proposed_base = re.sub(r"\s*\([^)]*\)", "", proposed_name).strip()
+            if not proposed_base or not re.search(rf"(?<!\w){re.escape(proposed_base)}(?!\w)", text):
+                return "Please name the exact dish you want as the replacement. I won't guess."
         if _is_affirmative(message):
             proposed = c.DISHES.get(str(args.get("new_dish_id", "")))
             old_is_current = any(str(item.get("dish_id")) == str(args.get("old_dish_id")) for item in items)
@@ -366,6 +372,10 @@ def chat(
                 raise c.CommerceError("Dish not found")
             current_cart = c.view_cart(token)
             projected_total = current_cart["total"] + dish["price"] * quantity
+            if dish["price"] > requested_max_price:
+                raise c.CommerceError(
+                    f"This dish costs INR {dish['price']}, above your current INR {requested_max_price} price ceiling. Choose a cheaper menu item."
+                )
             if projected_total > profile["budget"]:
                 raise c.CommerceError(
                     f"Adding this item would make the cart total INR {projected_total}, above your saved budget of INR {profile['budget']}. Choose a cheaper item or explicitly update your budget first."
