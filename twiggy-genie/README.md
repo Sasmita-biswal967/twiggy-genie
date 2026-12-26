@@ -271,21 +271,21 @@ Additional exposed tools:
 ### Safe checkout sequence
 
 ```mermaid
-sequenceDiagram
-    participant User
-    participant Assistant as Genie / MCP client
-    participant Commerce as Commerce policy layer
-    User->>Assistant: Ask for food
-    Assistant->>Commerce: search_restaurants
-    Assistant->>Commerce: get_menu
-    Assistant->>Commerce: add_to_cart
-    Assistant->>Commerce: view_cart
-    Assistant->>Commerce: preview_order
-    Commerce-->>Assistant: Cart snapshot + confirmation_id
-    Assistant-->>User: Show item lines, total and ETA; ask for approval
-    User->>Assistant: Explicit yes
-    Assistant->>Commerce: place_order(confirmation_id)
-    Commerce-->>Assistant: Order result or second-approval requirement
+flowchart TD
+    A["User asks for food"] --> B["Genie / MCP client searches restaurants"]
+    B --> C["Fetch restaurant menu"]
+    C --> D["Add selected dish to cart"]
+    D --> E["View cart"]
+    E --> F["Preview order"]
+    F --> G["Commerce validates cart and creates a user-bound confirmation ID"]
+    G --> H["Show item lines, total and ETA"]
+    H --> I{"User explicitly approves?"}
+    I -- "No" --> J["Keep cart unchanged; ask what to change"]
+    I -- "Yes" --> K["Submit place_order with confirmation ID"]
+    K --> L{"Order total above ₹2,000?"}
+    L -- "Yes" --> M["Request second high-value approval"]
+    M --> N["Place order after second approval"]
+    L -- "No" --> O["Place order"]
 ```
 
 A `confirmation_id` is random, user-bound, expires after five minutes, is bound to the previewed cart snapshot and can be consumed once. `place_order` rejects missing, invalid, expired, reused, wrong-user or stale-cart confirmations. Orders above ₹2,000 additionally require `high_value_approval=true`. The model cannot mint or validate a confirmation ID itself.
