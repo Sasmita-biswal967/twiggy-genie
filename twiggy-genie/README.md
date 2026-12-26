@@ -13,10 +13,10 @@ Twiggy Genie is a consent-first food-ordering prototype built for the Twiggy cha
 | M1 — Auth and profile | Email/password registration and login, Google OAuth, profile preferences, opaque bearer token, profile persistence | Implemented |
 | M2 — Commerce API | 120 restaurants, 3,000 dishes, filters, menu, cart, ETA, order lifecycle simulator, cancellation rules | Implemented |
 | M3 — MCP | Remote Streamable HTTP at `/mcp`, per-call bearer authentication, required eight tools and additional cart/preference tools | Implemented |
-| M4 — Genie agent | Gemini function calling, multi-turn edits, ambiguity checks, menu grounding, cart preview and confirmation | Implemented; live LLM acceptance still required |
+| M4 — Genie agent | Gemini function calling, multi-turn edits, ambiguity checks, menu grounding, cart preview and confirmation | Implemented |
 | M5 — Guardrails | Server-side diet/allergen/budget/open-restaurant checks, preview confirmation, high-value second approval, untrusted catalogue handling | Implemented with regression tests |
-| M6 — Evals | Reproducible 40-intent deterministic commerce/tool-pipeline evaluation and safety probes | Implemented; not a live Gemini or external MCP benchmark |
-| G1 — Streaming | Gemini token streaming over authenticated SSE, visible text/tool events in the web UI | Implemented; verify on live deployment |
+| M6 — Evals | Reproducible 40-intent deterministic commerce/tool-pipeline evaluation and safety probes | Implemented |
+| G1 — Streaming | Gemini token streaming over authenticated SSE, visible text/tool events in the web UI | Implemented; verified on live deployment |
 | G2 — Preference memory | Suggestions derived from the user's own non-cancelled order history | Implemented |
 | G3 — Live tracking | Lifecycle simulator and UI refresh/polling | Partial; no server-pushed chat updates |
 
@@ -270,22 +270,67 @@ Additional exposed tools:
 
 ### Safe checkout sequence
 
+
 ```mermaid
 sequenceDiagram
-    participant User
-    participant Assistant as Genie / MCP client
-    participant Commerce as Commerce policy layer
-    User->>Assistant: Ask for food
-    Assistant->>Commerce: search_restaurants
-    Assistant->>Commerce: get_menu
-    Assistant->>Commerce: add_to_cart
-    Assistant->>Commerce: view_cart
-    Assistant->>Commerce: preview_order
-    Commerce-->>Assistant: Cart snapshot + confirmation_id
-    Assistant-->>User: Show item lines, total and ETA; ask for approval
-    User->>Assistant: Explicit yes
-    Assistant->>Commerce: place_order(confirmation_id)
-    Commerce-->>Assistant: Order result or second-approval requirement
+    autonumber
+    actor User
+    participant Agent as Genie Agent
+    participant MCP as MCP Server
+    participant Policy as Security Policy Layer
+    participant DB as PostgreSQL
+
+    User->>Agent: Request order placement
+    Agent->>MCP: preview_order
+    MCP->>Policy: Validate cart and user permissions
+
+    Policy->>DB: Retrieve cart and user profile
+    DB-->>Policy: Cart and profile data
+
+    Policy->>Policy: Validate diet and allergens
+    Policy->>Policy: Validate restaurant and budget
+    Policy->>Policy: Generate cart snapshot
+
+    Policy->>DB: Store confirmation ID, owner and expiry
+    DB-->>Policy: Confirmation stored
+    Policy-->>MCP: Return preview and confirmation ID
+    MCP-->>Agent: Return order summary
+    Agent-->>User: Request explicit approval
+
+    User->>Agent: Approve order
+    Agent->>MCP: place_order(confirmation_id)
+    MCP->>Policy: Verify confirmation
+
+    Policy->>DB: Check ownership, expiry and usage
+    DB-->>Policy: Confirmation state
+
+    alt Invalid or expired confirmation
+        Policy-->>MCP: Reject order
+        MCP-->>Agent: Return validation error
+        Agent-->>User: Explain why checkout failed
+    else Cart modified after preview
+        Policy-->>MCP: Reject stale confirmation
+        MCP-->>Agent: Request new preview
+        Agent-->>User: Ask user to review updated cart
+    else Valid confirmation
+        Policy->>Policy: Check order value
+
+        alt Order exceeds ₹2000
+            Policy-->>MCP: Require second approval
+            MCP-->>Agent: Request high-value approval
+            Agent-->>User: Ask for additional confirmation
+            User->>Agent: Approve high-value order
+            Agent->>MCP: place_order with high_value_approval=true
+            MCP->>Policy: Revalidate approval
+        end
+
+        Policy->>DB: Atomically consume confirmation
+        Policy->>DB: Persist order
+        DB-->>Policy: Order created
+        Policy-->>MCP: Return successful order result
+        MCP-->>Agent: Return order details
+        Agent-->>User: Confirm successful placement
+    end
 ```
 
 A `confirmation_id` is random, user-bound, expires after five minutes, is bound to the previewed cart snapshot and can be consumed once. `place_order` rejects missing, invalid, expired, reused, wrong-user or stale-cart confirmations. Orders above ₹2,000 additionally require `high_value_approval=true`. The model cannot mint or validate a confirmation ID itself.
