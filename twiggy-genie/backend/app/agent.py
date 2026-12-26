@@ -316,6 +316,55 @@ def chat(
                 "Check the cart before submitting a new request with a new key.",
             )
 
+    # A stored proposal is the only authority for a bare yes/no. Do not let
+    # Gemini reconstruct a pending cart mutation from conversational history.
+    pending_action = c.get_pending_action(token)
+    if pending_action and _is_affirmative(body.message):
+        claimed = c.claim_pending_action(token)
+        if not claimed:
+            result = {"reply": "That proposal has expired or is no longer available. Please ask me to check the menu again.", "tool_trace": [], "agent_mode": "gemini"}
+        else:
+            current_cart = c.view_cart(token)
+            current_ids = dict(c.CARTS.get(token, {}))
+            if current_ids != claimed["cart_snapshot"]:
+                c.clear_pending_action(token)
+                result = {"reply": "Your cart changed after I proposed that replacement, so I did not apply it. Please ask me to check the current cart and menu again.", "tool_trace": [], "agent_mode": "gemini"}
+            else:
+                try:
+                    old_id = claimed["old_dish_id"]
+                    new_id = claimed["new_dish_id"]
+                    old_dish = c.DISHES.get(old_id)
+                    new_dish = c.DISHES.get(new_id)
+                    menu = c.get_menu(token, claimed["restaurant_id"])
+                    listed = {str(item["id"]): item for item in menu["dishes"]}
+                    constraints = claimed.get("constraints", {})
+                    if old_id not in current_ids or new_id not in listed or not old_dish or not new_dish:
+                        raise c.CommerceError("The cart item or proposed dish is no longer available. Nothing was changed.")
+                    if new_dish["price"] > int(constraints.get("max_price", profile["budget"])):
+                        raise c.CommerceError("The proposed dish no longer satisfies your price limit. Nothing was changed.")
+                    if constraints.get("max_eta") is not None and listed[new_id]["eta_minutes"] > int(constraints["max_eta"]):
+                        raise c.CommerceError("The proposed dish no longer satisfies your delivery-time limit. Nothing was changed.")
+                    if constraints.get("less_spicy") and new_dish.get("spice_level", 1) >= old_dish.get("spice_level", 1):
+                        raise c.CommerceError("The proposed dish no longer satisfies your less-spicy requirement. Nothing was changed.")
+                    updated = c.replace_cart_item(token, old_id, new_id)
+                    result = {"reply": f"Done — I replaced {old_dish['name']} with {new_dish['name']}. Your updated cart total is INR {updated['total']}.", "tool_trace": ["replace_cart_item"], "agent_mode": "gemini"}
+                    c.clear_pending_action(token)
+                except c.CommerceError as exc:
+                    c.clear_pending_action(token)
+                    result = {"reply": str(exc), "tool_trace": [], "agent_mode": "gemini"}
+        if idempotency_key is not None:
+            c.complete_chat_request(token, idempotency_key, request_hash, result)
+        return result
+    if pending_action and re.fullmatch(r"\s*(?:no|nope|cancel|don't|do not)\s*[.!]*\s*", body.message, re.I):
+        c.clear_pending_action(token)
+        result = {"reply": "No changes made. I've cancelled the pending replacement; your cart is unchanged.", "tool_trace": [], "agent_mode": "gemini"}
+        if idempotency_key is not None:
+            c.complete_chat_request(token, idempotency_key, request_hash, result)
+        return result
+    if pending_action:
+        # A new substantive request supersedes the old proposal.
+        c.clear_pending_action(token)
+
     api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     if not api_key:
         result = _fallback(token, body.message, profile)
@@ -435,6 +484,32 @@ def chat(
                 old = c.DISHES.get(old_dish_id)
                 if old and replacement.get("spice_level", 1) >= old.get("spice_level", 1):
                     raise c.CommerceError("Replacement is not less spicy than the current dish. Choose a menu item with a lower spice level.")
+            # A model-selected recommendation is a proposal, not permission to mutate.
+            explicit_named_swap = (
+                bool(re.search(r"\b(?:replace|swap)\b.+\b(?:with|for)\b", body.message, re.I))
+                and replacement["name"].casefold() in body.message.casefold()
+            )
+            if not explicit_named_swap:
+                staged = c.stage_pending_action(token, {
+                    "type": "replace_cart_item",
+                    "old_dish_id": old_dish_id,
+                    "new_dish_id": new_dish_id,
+                    "restaurant_id": replacement["restaurant_id"],
+                    "constraints": {
+                        "max_price": requested_max_price,
+                        "max_eta": requested_max_eta,
+                        "less_spicy": _requested_less_spicy(body),
+                    },
+                })
+                return {
+                    "status": "awaiting_confirmation",
+                    "action": "replace_cart_item",
+                    "old_dish": c.DISHES[old_dish_id]["name"],
+                    "new_dish": replacement["name"],
+                    "price": replacement["price"],
+                    "expires_at": staged["expires_at"],
+                    "message": "This exact replacement is pending user confirmation. Do not change the cart yet.",
+                }
             return c.replace_cart_item(token, old_dish_id, new_dish_id)
 
         def get_order_preferences(restaurant_name: str | None = None, limit: int = 5) -> dict[str, Any]:
@@ -480,6 +555,8 @@ def chat(
             "For 'make it N' or 'remove that', identify the exact current cart dish and call update_cart_item with the final quantity (0 removes). "
             "If the referenced cart item or requested change is ambiguous, ask one concise clarification and do not mutate the cart. "
             "For a dish swap, call get_menu first, then choose a dish from that exact menu result and call replace_cart_item; never invent or reuse stale menu items. " 
+            "A model-selected cart replacement is only a proposal: state the exact old and new dish and wait for yes/no; the server stores and validates the pending action. "
+            "A bare yes may execute only a server-stored, unexpired pending action; never reconstruct one from chat history. "
             "A bare yes after a question offering multiple alternatives does not identify a choice; ask the user to choose. " 
             "When the user says less spicy, compare the replacement spice level with the current cart dish and require a lower value. "
             "For requests like 'my usual', 'what do I normally order', or 'my usual from [restaurant]', call get_order_preferences. "
