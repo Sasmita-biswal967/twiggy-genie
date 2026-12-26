@@ -381,8 +381,6 @@ def chat(
                     f"Adding this item would make the cart total INR {projected_total}, above your saved budget of INR {profile['budget']}. Choose a cheaper item or explicitly update your budget first."
                 )
             if requested_max_eta is not None:
-                if dish is None:
-                    raise c.CommerceError("Dish not found")
                 restaurant = c.RESTAURANTS[dish["restaurant_id"]]
                 eta = c.restaurant_eta(restaurant, profile, dish["prep_minutes"])
                 if eta > requested_max_eta:
