@@ -1,18 +1,61 @@
 """Gemini-powered safe ordering agent; commerce functions enforce hard constraints."""
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import hashlib
 import json
+import threading
 import os
 import re
-from typing import Any
+from typing import Any, Callable
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import commerce as c
 
 router = APIRouter()
+
+_CHAT_STREAM_CALLBACK: contextvars.ContextVar[Callable[[dict[str, Any]], None] | None] = (
+    contextvars.ContextVar("twiggy_chat_stream_callback", default=None)
+)
+# Keep disconnected requests alive until their idempotent server-side work finishes.
+_CHAT_STREAM_WORKERS: set[asyncio.Task[Any]] = set()
+
+
+def _generate_response(client: Any, model: str, contents: list[Any], config: Any, types: Any):
+    """Stream Gemini text chunks for SSE requests; keep legacy JSON mode unchanged."""
+    publish = _CHAT_STREAM_CALLBACK.get()
+    if publish is None:
+        return client.models.generate_content(model=model, contents=contents, config=config)
+
+    parts: list[Any] = []
+    last_candidate = None
+    for chunk in client.models.generate_content_stream(model=model, contents=contents, config=config):
+        candidates = getattr(chunk, "candidates", None) or []
+        if not candidates:
+            continue
+        candidate = candidates[0]
+        last_candidate = candidate
+        content = getattr(candidate, "content", None)
+        for part in (getattr(content, "parts", None) or []):
+            parts.append(part)
+            delta = getattr(part, "text", None)
+            if isinstance(delta, str) and delta:
+                publish({"type": "text", "text": delta})
+
+    if last_candidate is None:
+        return types.GenerateContentResponse(candidates=[])
+    merged_content = types.Content(role="model", parts=parts)
+    merged_candidate = types.Candidate(
+        content=merged_content,
+        finish_reason=getattr(last_candidate, "finish_reason", None),
+    )
+    return types.GenerateContentResponse(candidates=[merged_candidate])
+
+
 
 
 class Chat(BaseModel):
@@ -593,11 +636,8 @@ def chat(
             temperature=0.2,
         )
         contents: list[Any] = [prompt]
-        response = client.models.generate_content(
-            model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-            contents=contents,
-            config=config,
-        )
+        model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        response = _generate_response(client, model_name, contents, config, types)
 
         # Execute at most eight tool rounds to allow normal search -> menu -> cart chains.
         tool_functions = {
@@ -654,6 +694,9 @@ def chat(
             function_parts = []
             for call in calls:
                 function = tool_functions.get(call.name)
+                publish = _CHAT_STREAM_CALLBACK.get()
+                if publish is not None:
+                    publish({"type": "tool", "name": call.name, "status": "running"})
                 args = dict(call.args or {})
                 cache_key = json.dumps(
                     {"name": call.name, "args": args},
@@ -677,13 +720,11 @@ def chat(
                         response={"result": result},
                     )
                 )
+                if publish is not None:
+                    publish({"type": "tool", "name": call.name, "status": "complete"})
 
             contents.append(types.Content(role="user", parts=function_parts))
-            response = client.models.generate_content(
-                model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-                contents=contents,
-                config=config,
-            )
+            response = _generate_response(client, model_name, contents, config, types)
 
         reply = response.text or "I couldn't complete that request. Please try asking in a different way."
         if response.function_calls:
@@ -697,6 +738,9 @@ def chat(
             }
         if idempotency_key is not None:
             c.complete_chat_request(token, idempotency_key, request_hash, result)
+
+
+
         return result
     except c.CommerceError as exc:
         result = {"reply": str(exc), "tool_trace": trace if "trace" in locals() else [], "agent_mode": "gemini"}
@@ -717,3 +761,69 @@ def chat(
         if idempotency_key is not None:
             c.complete_chat_request(token, idempotency_key, request_hash, result)
         return result
+
+@router.post("/api/chat/stream")
+async def chat_stream(
+    body: Chat,
+    request: Request,
+    authorization: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Authenticated SSE chat. Disconnection never triggers a second execution."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "Bearer token required")
+    try:
+        c.profile_for(authorization.split(" ", 1)[1])
+    except c.CommerceError as exc:
+        raise HTTPException(401, str(exc))
+
+    async def events():
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        disconnected = threading.Event()
+
+        def publish(event: dict[str, Any]) -> None:
+            if not disconnected.is_set():
+                loop.call_soon_threadsafe(queue.put_nowait, event)
+
+        context = contextvars.copy_context()
+        context.run(_CHAT_STREAM_CALLBACK.set, publish)
+        worker = asyncio.create_task(
+            asyncio.to_thread(context.run, chat, body, authorization, idempotency_key)
+        )
+        _CHAT_STREAM_WORKERS.add(worker)
+        worker.add_done_callback(_CHAT_STREAM_WORKERS.discard)
+        yield "data: " + json.dumps({"type": "start"}) + "\n\n"
+        try:
+            while not worker.done():
+                if await request.is_disconnected():
+                    disconnected.set()
+                    return
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=0.25)
+                    yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+                except asyncio.TimeoutError:
+                    continue
+            result = await worker
+            # Drain callbacks scheduled by the worker just before it completed.
+            await asyncio.sleep(0)
+            while not queue.empty():
+                event = queue.get_nowait()
+                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+            yield "data: " + json.dumps({"type": "done", "result": result}, ensure_ascii=False) + "\n\n"
+        except Exception as exc:
+            disconnected.set()
+            yield "data: " + json.dumps({
+                "type": "error",
+                "message": "The chat stream ended unexpectedly. Check your cart before retrying.",
+                "error_type": type(exc).__name__,
+            }) + "\n\n"
+        finally:
+            # Stop enqueueing once the response scope ends, including cancellation.
+            disconnected.set()
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )

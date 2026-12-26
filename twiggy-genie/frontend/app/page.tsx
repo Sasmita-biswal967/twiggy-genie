@@ -326,6 +326,77 @@ export default function Home() {
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not add item'); }
   }
 
+  async function streamChatRequest(
+    body: { message: string; history: { role: string; content: string }[] },
+    idempotencyKey: string,
+    onText: (delta: string) => void,
+    onTool: (name: string, status: string) => void,
+  ) {
+    const response = await fetch(API + '/api/chat/stream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': idempotencyKey,
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify(body),
+    });
+
+    // Older deployments may not have the streaming route yet. A 404/405 is
+    // returned before orchestration starts, so the same idempotency key is safe.
+    if (response.status === 404 || response.status === 405) {
+      return request('/api/chat', body, { 'Idempotency-Key': idempotencyKey });
+    }
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.detail || `Chat stream failed (${response.status})`);
+    }
+    if (!response.body) throw new Error('Streaming is unavailable in this browser.');
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let result: any = null;
+    let completed = false;
+
+    const consumeFrame = (frame: string) => {
+      const data = frame.split('\n')
+        .filter(line => line.startsWith('data:'))
+        .map(line => line.slice(5).trim())
+        .join('\n');
+      if (!data) return;
+      const event = JSON.parse(data);
+      if (event.type === 'text' && typeof event.text === 'string') onText(event.text);
+      else if (event.type === 'tool') onTool(event.name, event.status);
+      else if (event.type === 'done') {
+        result = event.result;
+        completed = true;
+      } else if (event.type === 'error') {
+        throw new Error(event.message || 'The chat stream ended unexpectedly. Check your cart before retrying.');
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() || '';
+        for (const frame of frames) consumeFrame(frame);
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) consumeFrame(buffer);
+    } finally {
+      reader.releaseLock();
+    }
+    if (!completed || !result) {
+      throw new Error('The chat stream disconnected before completion. Check your basket before retrying; the server may still be processing this request.');
+    }
+    return result;
+  }
+
   async function sendMessage(text = input) {
     const message = text.trim();
     if (!message || !token || busy) return;
@@ -370,16 +441,57 @@ export default function Home() {
     if (pending) setChatConfirmation(null);
     try {
       const idempotencyKey = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `tg-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const data = await request('/api/chat', { message, history: messages.slice(-10).map(m => ({ role: m.role, content: m.text })) }, { 'Idempotency-Key': idempotencyKey });
+      const chatBody = { message, history: messages.slice(-10).map(m => ({ role: m.role, content: m.text })) };
+      setMessages(current => [...current, { role: 'assistant', text: '', trace: [] }]);
+      let streamedText = '';
+      const data = await streamChatRequest(
+        chatBody,
+        idempotencyKey,
+        delta => {
+          streamedText += delta;
+          setMessages(current => current.map((item, index) =>
+            index === current.length - 1 && item.role === 'assistant'
+              ? { ...item, text: item.text + delta }
+              : item
+          ));
+        },
+        (name, status) => {
+          setMessages(current => current.map((item, index) => {
+            if (index !== current.length - 1 || item.role !== 'assistant') return item;
+            const trace = [...(item.trace || [])];
+            if (status === 'running') trace.push(`running:${name}`);
+            else {
+              const pendingIndex = trace.lastIndexOf(`running:${name}`);
+              if (pendingIndex >= 0) trace[pendingIndex] = `complete:${name}`;
+              else trace.push(`complete:${name}`);
+            }
+            return { ...item, trace };
+          }));
+        },
+      );
       const replyText = typeof data.reply === 'string' ? data.reply : JSON.stringify(data.reply, null, 2);
       const diagnosticText = typeof data.diagnostic === 'string' && data.diagnostic.trim()
         ? `\\n\\nProvider diagnostic: ${data.error_type || 'Error'} — ${data.diagnostic}`
         : '';
-      setMessages(current => [...current, { role: 'assistant', text: replyText + diagnosticText, trace: data.tool_trace || [] }]);
+      setMessages(current => current.map((item, index) =>
+        index === current.length - 1 && item.role === 'assistant'
+          ? { ...item, text: streamedText || replyText, trace: data.tool_trace || item.trace || [] }
+          : item
+      ));
       if (data.pending_confirmation?.confirmation_id) setChatConfirmation(data.pending_confirmation);
+      if (diagnosticText) setMessages(current => current.map((item, index) =>
+        index === current.length - 1 && item.role === 'assistant'
+          ? { ...item, text: item.text + diagnosticText }
+          : item
+      ));
       await refreshCart();
     } catch (error) {
-      setMessages(current => [...current, { role: 'assistant', text: error instanceof Error ? error.message : 'Genie could not complete that request. Please try again.' }]);
+      const messageText = error instanceof Error ? error.message : 'Genie could not complete that request. Please try again.';
+      setMessages(current => current.map((item, index) =>
+        index === current.length - 1 && item.role === 'assistant'
+          ? { ...item, text: item.text ? item.text + '\n\n' + messageText : messageText }
+          : item
+      ));
     } finally { setBusy(false); }
   }
 
@@ -481,7 +593,7 @@ export default function Home() {
             <div className="section-heading restaurant-heading"><div><span className="eyebrow">GOOD PLACES, GOOD PLATES</span><h2>Restaurants around you <span className="result-count">{visibleRestaurants.length}</span></h2></div><span className="sort-note">Open places appear first · Top rated</span></div>
             {loadingRestaurants ? <div className="loading-state">Finding your local favourites…</div> : visibleRestaurants.length===0 ? <div className="empty-state">No restaurants match this search. Try another cuisine or search.</div> : <div className="restaurant-grid">{visibleRestaurants.slice(0,12).map((r,i)=><article className="restaurant-card" key={r.id}><button className="restaurant-visual" onClick={()=>openMenu(r)} aria-label={`View ${r.name} menu`}><div className={`food-art art-${i%6}`}><span>{['🍛','🥘','🍜','🥗','🥞','🍲'][i%6]}</span></div><span className={r.is_open?'open-badge':'closed-badge'}>{r.is_open?'● OPEN':'CLOSED'}</span><span className="rating-badge">★ {r.rating.toFixed(1)}</span></button><div className="restaurant-info"><div><h3>{r.name}</h3><p>{r.cuisine} · {r.city}</p></div><span className="price-band">{'₹'.repeat(Math.max(1,Math.min(3,r.price_band)))}</span></div><div className="restaurant-meta"><span>◷ {r.eta_minutes} min</span><span>Preference checked ✓</span></div><button className="view-menu" disabled={!r.is_open} onClick={()=>openMenu(r)}>{r.is_open?'Explore menu':'Currently unavailable'} <span>→</span></button></article>)}</div>}
             {visibleRestaurants.length>12&&<p className="more-note">Showing 12 of {visibleRestaurants.length} matches. Refine your search to discover more.</p>}
-          </> : activeTab==='genie' ? <section className="genie-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR AI FOOD CONCIERGE</span><h1>Talk cravings.<br /><em>Meet your match.</em></h1><p>Genie searches your city, checks your food preferences and helps you build your cart.</p></div><div className="chat-card"><div className="chat-card-head"><div className="genie-avatar">✳</div><div><b>Genie Assistant</b><small><i /> Connected to Twiggy commerce</small></div><span className="powered-by">GEMINI · LIVE</span></div><div className="chat-messages">{messages.map((m,i)=><div className={`chat-message ${m.role}`} key={i}><div className="chat-face">{m.role==='assistant'?'✳':'S'}</div><div className="chat-message-body"><div className="chat-bubble">{m.text}</div>{m.trace?.length? <div className="trace-list"><span>TOOL ACTIVITY</span>{m.trace.map((t,j)=><b key={t+j}>✓ {t.replaceAll('_',' ')}</b>)}</div>:null}</div></div>)}{busy&&<div className="thinking"><span /><span /><span /> Genie is thinking through the options…</div>}</div><div className="suggested-prompts">{quickPrompts.map(p=><button key={p} onClick={()=>sendMessage(p)} disabled={busy}>{p}</button>)}</div><form className="chat-compose" onSubmit={e=>{e.preventDefault();void sendMessage();}}><input value={input} onChange={e=>setInput(e.target.value)} placeholder="Tell Genie what you're craving…" disabled={busy}/><button disabled={busy||!input.trim()} aria-label="Send message">↗</button></form><div className="chat-footnote">Genie can suggest and prepare your order. You approve every checkout.</div></div></section> : activeTab==='orders' ? <section className="orders-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR ORDERS</span><h1>Every order,<br /><em>in the loop.</em></h1><p>Track live progress, review your order and cancel while it is still eligible.</p></div>{orders.length===0?<div className="orders-empty"><div>▤</div><b>No orders in this session yet</b><p>Once you place an order, it will appear here with its live status. Orders placed before this tracking view was added are not automatically imported.</p><button onClick={()=>setActiveTab('discover')}>Discover restaurants ↗</button></div>:<div className="orders-list">{orders.map(order=>{const stages=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'];const current=stages.indexOf(order.status);return <article className="tracked-order" key={order.order_id}><div className="tracked-order-head"><div><span className="eyebrow">ORDER CONFIRMED</span><h2>{order.order_id}</h2><small>{order.created_at?new Date(order.created_at).toLocaleString():'Just placed'}</small></div><span className={`status-pill ${order.status==='DELIVERED'?'complete':order.status==='CANCELLED'?'cancelled':''}`}>{order.status.replaceAll('_',' ')}</span></div><div className="order-progress">{stages.map((stage,index)=><div className={`order-stage ${current>=index?'reached':''}`} key={stage}><span>{current>index?'✓':index+1}</span><small>{stage.replaceAll('_',' ')}</small></div>)}</div>{order.status==='CANCELLED'?<p className="order-status-note">This order has been cancelled.</p>:order.status==='DELIVERED'?<p className="order-status-note">Your order has been delivered. Enjoy!</p>:<p className="order-status-note">{order.status==='PLACED'?'Waiting for restaurant acceptance.':order.status==='ACCEPTED'?'The restaurant has accepted your order.':order.status==='PREPARING'?'Your food is being prepared.':'Your order is on its way.'}</p>}<div className="tracked-order-meta"><span>Total <b>{money(order.total ?? order.cart?.total ?? 0)}</b></span><span>ETA <b>{order.eta_minutes ?? order.cart?.eta_minutes ?? '—'} min</b></span><button disabled={trackingBusy} onClick={()=>void refreshOrder(order.order_id)}>↻ Refresh status</button></div>{['PLACED','ACCEPTED'].includes(order.status)&&<button className="cancel-order-btn" disabled={trackingBusy} onClick={()=>void cancelOrder(order.order_id)}>Cancel order</button>}</article>})}</div>}</section> : <section className="settings-workspace">
+          </> : activeTab==='genie' ? <section className="genie-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR AI FOOD CONCIERGE</span><h1>Talk cravings.<br /><em>Meet your match.</em></h1><p>Genie searches your city, checks your food preferences and helps you build your cart.</p></div><div className="chat-card"><div className="chat-card-head"><div className="genie-avatar">✳</div><div><b>Genie Assistant</b><small><i /> Connected to Twiggy commerce</small></div><span className="powered-by">GEMINI · LIVE</span></div><div className="chat-messages">{messages.map((m,i)=><div className={`chat-message ${m.role}`} key={i}><div className="chat-face">{m.role==='assistant'?'✳':'S'}</div><div className="chat-message-body"><div className="chat-bubble">{m.text}</div>{m.trace?.length? <div className="trace-list"><span>TOOL ACTIVITY</span>{m.trace.map((t,j)=><b key={t+j}>{t.startsWith('running:')?'◷':'✓'} {t.replace(/^(running:|complete:)/,'').replaceAll('_',' ')}</b>)}</div>:null}</div></div>)}{busy&&<div className="thinking"><span /><span /><span /> Genie is thinking through the options…</div>}</div><div className="suggested-prompts">{quickPrompts.map(p=><button key={p} onClick={()=>sendMessage(p)} disabled={busy}>{p}</button>)}</div><form className="chat-compose" onSubmit={e=>{e.preventDefault();void sendMessage();}}><input value={input} onChange={e=>setInput(e.target.value)} placeholder="Tell Genie what you're craving…" disabled={busy}/><button disabled={busy||!input.trim()} aria-label="Send message">↗</button></form><div className="chat-footnote">Genie can suggest and prepare your order. You approve every checkout.</div></div></section> : activeTab==='orders' ? <section className="orders-workspace"><div className="genie-heading"><span className="eyebrow"><i /> YOUR ORDERS</span><h1>Every order,<br /><em>in the loop.</em></h1><p>Track live progress, review your order and cancel while it is still eligible.</p></div>{orders.length===0?<div className="orders-empty"><div>▤</div><b>No orders in this session yet</b><p>Once you place an order, it will appear here with its live status. Orders placed before this tracking view was added are not automatically imported.</p><button onClick={()=>setActiveTab('discover')}>Discover restaurants ↗</button></div>:<div className="orders-list">{orders.map(order=>{const stages=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'];const current=stages.indexOf(order.status);return <article className="tracked-order" key={order.order_id}><div className="tracked-order-head"><div><span className="eyebrow">ORDER CONFIRMED</span><h2>{order.order_id}</h2><small>{order.created_at?new Date(order.created_at).toLocaleString():'Just placed'}</small></div><span className={`status-pill ${order.status==='DELIVERED'?'complete':order.status==='CANCELLED'?'cancelled':''}`}>{order.status.replaceAll('_',' ')}</span></div><div className="order-progress">{stages.map((stage,index)=><div className={`order-stage ${current>=index?'reached':''}`} key={stage}><span>{current>index?'✓':index+1}</span><small>{stage.replaceAll('_',' ')}</small></div>)}</div>{order.status==='CANCELLED'?<p className="order-status-note">This order has been cancelled.</p>:order.status==='DELIVERED'?<p className="order-status-note">Your order has been delivered. Enjoy!</p>:<p className="order-status-note">{order.status==='PLACED'?'Waiting for restaurant acceptance.':order.status==='ACCEPTED'?'The restaurant has accepted your order.':order.status==='PREPARING'?'Your food is being prepared.':'Your order is on its way.'}</p>}<div className="tracked-order-meta"><span>Total <b>{money(order.total ?? order.cart?.total ?? 0)}</b></span><span>ETA <b>{order.eta_minutes ?? order.cart?.eta_minutes ?? '—'} min</b></span><button disabled={trackingBusy} onClick={()=>void refreshOrder(order.order_id)}>↻ Refresh status</button></div>{['PLACED','ACCEPTED'].includes(order.status)&&<button className="cancel-order-btn" disabled={trackingBusy} onClick={()=>void cancelOrder(order.order_id)}>Cancel order</button>}</article>})}</div>}</section> : <section className="settings-workspace">
             <div className="genie-heading"><span className="eyebrow"><i /> YOUR ACCOUNT SETTINGS</span><h1>Your food,<br /><em>your preferences.</em></h1><p>Update these any time. Genie and checkout will use your latest saved choices.</p></div>
             <form className="settings-card" onSubmit={saveProfile}>
               <div className="settings-section-title"><div><span className="eyebrow">ACCOUNT DETAILS</span><h2>{accountUser?.full_name || 'Your account'}</h2><p>{accountUser?.email || 'Signed-in account'}</p></div><span className="settings-symbol">◎</span></div>
