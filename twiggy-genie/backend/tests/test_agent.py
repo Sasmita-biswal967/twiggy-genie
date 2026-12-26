@@ -8,8 +8,11 @@ from app.agent import Chat, _requested_max_eta, _requested_max_price, _requested
 
 
 class FakePart:
+    responses = []
+
     @staticmethod
     def from_function_response(name, response):
+        FakePart.responses.append({"name": name, "response": response})
         return {"name": name, "response": response}
 
 
@@ -31,6 +34,7 @@ class FakeGenerateContentConfig:
 
 class AgentTests(unittest.TestCase):
     def setUp(self):
+        FakePart.responses.clear()
         self.db_patch = patch.object(c, "_db_url", return_value=None)
         self.refresh_patch = patch.object(c, "_refresh_state")
         self.db_patch.start()
@@ -514,7 +518,8 @@ class AgentTests(unittest.TestCase):
             f"Add {another['name']}.", [call], "Added."
         )
         self.assertEqual(len(c.view_cart(self.token)["items"]), 1)
-        self.assertIn("above your saved budget", result["reply"])
+        self.assertEqual(FakePart.responses[-1]["name"], "add_to_cart")
+        self.assertIn("above your saved budget", str(FakePart.responses[-1]["response"]))
 
     def test_yes_confirms_only_the_exactly_proposed_single_item_replacement(self):
         profile = c.profile_for(self.token)
@@ -550,8 +555,10 @@ class AgentTests(unittest.TestCase):
             "Yes.", [menu_call, replace_call], "Replacement completed.", history=history
         )
         cart = c.view_cart(self.token)
-        self.assertEqual([(x["dish_id"], x["quantity"]) for x in cart["items"]], [(new["id"], 1)])
         self.assertEqual(result["tool_trace"], ["get_menu", "replace_cart_item"])
+        self.assertEqual(FakePart.responses[-1]["name"], "replace_cart_item")
+        self.assertNotIn("error", FakePart.responses[-1]["response"])
+        self.assertEqual([(x["dish_id"], x["quantity"]) for x in cart["items"]], [(new["id"], 1)])
 
 
 if __name__ == "__main__":
