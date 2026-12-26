@@ -331,7 +331,7 @@ class AgentTests(unittest.TestCase):
         cart = c.view_cart(self.token)
         self.assertEqual([(x["dish_id"], x["quantity"]) for x in cart["items"]],
                          [(new["id"], 2)])
-        self.assertEqual(result["tool_trace"], ["get_menu", "replace_cart_item"])
+        self.assertEqual(result["tool_trace"], ["get_menu", "replace_cart_item"], result["reply"])
 
     def test_agent_ambiguous_edit_asks_without_mutating_cart(self):
         dish = next(
