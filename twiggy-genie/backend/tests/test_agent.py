@@ -568,3 +568,79 @@ class AgentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+ 
+class PendingActionAgentTests(unittest.TestCase):
+    def setUp(self):
+        c.TOKENS.clear()
+        c.CARTS.clear()
+        c.PENDING_ACTIONS.clear()
+        self.token = c.create_profile({
+            "diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 1000
+        })
+        self.restaurant = next(
+            item for item in c.RESTAURANTS.values()
+            if item["city"] == "Bengaluru" and item["is_open"]
+        )
+        candidates = [
+            item for item in c.DISHES.values()
+            if item["restaurant_id"] == self.restaurant["id"]
+            and c.allowed(item, c.profile_for(self.token))
+        ][:2]
+        self.old, self.new = candidates
+        c.add_to_cart(self.token, self.old["id"])
+
+    def test_yes_executes_only_exact_stored_replacement(self):
+        c.stage_pending_action(self.token, {
+            "type": "replace_cart_item", "old_dish_id": self.old["id"],
+            "new_dish_id": self.new["id"], "restaurant_id": self.restaurant["id"],
+            "constraints": {"max_price": 1000},
+        })
+        result = chat(
+            Chat(message="yes"),
+            authorization=f"Bearer {self.token}",
+            idempotency_key=None,
+        )
+        self.assertEqual(result["tool_trace"], ["replace_cart_item"])
+        self.assertEqual(
+            [item["dish_id"] for item in c.view_cart(self.token)["items"]],
+            [self.new["id"]],
+        )
+        self.assertIsNone(c.get_pending_action(self.token))
+
+    def test_no_cancels_proposal_without_cart_mutation(self):
+        before = dict(c.CARTS[self.token])
+        c.stage_pending_action(self.token, {
+            "type": "replace_cart_item", "old_dish_id": self.old["id"],
+            "new_dish_id": self.new["id"], "restaurant_id": self.restaurant["id"],
+        })
+        result = chat(
+            Chat(message="no"),
+            authorization=f"Bearer {self.token}",
+            idempotency_key=None,
+        )
+        self.assertEqual(c.CARTS[self.token], before)
+        self.assertIn("cancelled", result["reply"].lower())
+        self.assertIsNone(c.get_pending_action(self.token))
+
+    def test_changed_cart_invalidates_pending_proposal(self):
+        c.stage_pending_action(self.token, {
+            "type": "replace_cart_item", "old_dish_id": self.old["id"],
+            "new_dish_id": self.new["id"], "restaurant_id": self.restaurant["id"],
+        })
+        another = next(
+            item for item in c.DISHES.values()
+            if item["restaurant_id"] == self.restaurant["id"]
+            and item["id"] not in (self.old["id"], self.new["id"])
+            and c.allowed(item, c.profile_for(self.token))
+            and c.CARTS[self.token].get(item["id"], 0) == 0
+        )
+        if c.view_cart(self.token)["total"] + another["price"] <= c.profile_for(self.token)["budget"]:
+            c.add_to_cart(self.token, another["id"])
+        result = chat(
+            Chat(message="yes"),
+            authorization=f"Bearer {self.token}",
+            idempotency_key=None,
+        )
+        self.assertIn("cart changed", result["reply"].lower())
+        self.assertEqual(c.CARTS[self.token].get(self.old["id"]), 1)
