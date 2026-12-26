@@ -72,21 +72,32 @@ flowchart TB
 
 ### 3.1 Registration and authenticated session
 
+
 ```mermaid
 sequenceDiagram
-    participant User
-    participant Web as Genie frontend
-    participant API as FastAPI / Auth
+    autonumber
+    actor User
+    participant Web as Genie Client
+    participant API as FastAPI Backend
     participant DB as PostgreSQL
-    User->>Web: Register or sign in
-    Web->>API: POST /api/auth/register or /api/auth/login
-    API->>API: Validate input; hash/verify password
-    API->>DB: Store/read account and profile token
-    DB-->>API: Account record
-    API-->>Web: Opaque bearer token + profile
-    Web->>API: Authenticated profile/cart requests
-    API->>API: Resolve bearer token to user profile
+
+    User->>Web: Submit registration details
+    Web->>API: POST /api/auth/signup
+    API->>API: Validate input and hash password
+    API->>DB: Create user account and profile
+    DB-->>API: Account created
+    API-->>Web: Return authentication token and profile
+    Web->>Web: Store authenticated session
+
+    User->>Web: Make authenticated request
+    Web->>API: Request with Bearer token
+    API->>API: Validate token and resolve user
+    API->>DB: Retrieve user profile and preferences
+    DB-->>API: Return profile data
+    API-->>Web: Return authenticated response
+    Web-->>User: Display personalized experience
 ```
+
 
 The challenge evaluator can independently create a fresh user with `POST /api/eval/token`. Its response is exactly `{"token":"..."}`; the same bearer token authenticates REST and MCP requests.
 
@@ -120,32 +131,54 @@ flowchart TD
 
 ### 3.4 Checkout and confirmation
 
+
 ```mermaid
 sequenceDiagram
-    participant U as User
-    participant A as Genie / MCP client
-    participant C as Commerce policy layer
-    participant DB as Persistent state
-    U->>A: Request order
-    A->>C: view_cart
-    A->>C: preview_order
-    C->>C: Validate all lines and snapshot cart
-    C->>DB: Store random confirmation ID, owner, expiry, cart snapshot, used=false
-    C-->>A: Preview + confirmation ID
-    A-->>U: Show items, quantities, total and ETA; ask approval
-    U->>A: Explicit approval
-    A->>C: place_order(confirmation_id)
-    C->>DB: Load and atomically consume valid confirmation
-    C->>C: Recheck owner, expiry, snapshot, profile and restaurant state
-    alt Total exceeds ₹2,000
-      C-->>A: Require second high-value approval
-      A-->>U: Ask for additional approval
-      U->>A: Approve high-value order
-      A->>C: place_order(confirmation_id, high_value_approval=true)
-    else Valid normal order
-      C-->>A: Order placed
+    autonumber
+    actor User
+    participant Agent as Genie Agent
+    participant MCP as MCP Server
+    participant Commerce as Commerce Layer
+    participant DB as PostgreSQL
+
+    User->>Agent: Request food order
+    Agent->>MCP: view_cart
+    MCP->>Commerce: Retrieve user cart
+    Commerce-->>MCP: Cart details
+    MCP-->>Agent: Current cart
+
+    Agent->>MCP: preview_order
+    MCP->>Commerce: Validate cart and calculate total
+    Commerce->>DB: Save confirmation snapshot
+    DB-->>Commerce: Confirmation ID and expiry
+    Commerce-->>MCP: Order preview
+    MCP-->>Agent: Items, total, ETA and confirmation ID
+    Agent-->>User: Display order summary
+
+    User->>Agent: Explicitly approve order
+    Agent->>MCP: place_order(confirmation_id)
+    MCP->>Commerce: Validate confirmation
+    Commerce->>DB: Verify owner, expiry and cart snapshot
+    DB-->>Commerce: Confirmation state
+
+    alt Total exceeds ₹2000
+        Commerce-->>MCP: Additional approval required
+        MCP-->>Agent: Request high-value approval
+        Agent-->>User: Ask for second approval
+        User->>Agent: Confirm high-value order
+        Agent->>MCP: place_order(confirmation_id, high_value_approval=true)
+        MCP->>Commerce: Revalidate and place order
+    else Normal order
+        Commerce->>DB: Persist order
     end
+
+    Commerce->>DB: Record final order state
+    DB-->>Commerce: Order confirmation
+    Commerce-->>MCP: Order result
+    MCP-->>Agent: Order status and order ID
+    Agent-->>User: Display order confirmation
 ```
+
 
 The exact implementation is in `backend/app/commerce.py` (`preview_order`, `place_order`, confirmation storage) and is called by both REST and MCP. The model never creates or verifies a confirmation ID.
 
