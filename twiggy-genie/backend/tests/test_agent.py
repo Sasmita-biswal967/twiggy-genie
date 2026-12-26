@@ -216,12 +216,15 @@ class AgentTests(unittest.TestCase):
                      & set(c.profile_for(self.token)["allergens"]))
         )
 
+        menu_call = pytypes.SimpleNamespace(
+            name="get_menu", args={"restaurant_id": dish["restaurant_id"]}
+        )
         function_call = pytypes.SimpleNamespace(
             name="add_to_cart",
             args={"dish_id": dish["id"], "quantity": 1},
         )
         first_response = pytypes.SimpleNamespace(
-            function_calls=[function_call, function_call],
+            function_calls=[menu_call, function_call, function_call],
             candidates=[pytypes.SimpleNamespace(
                 content=pytypes.SimpleNamespace(role="model", parts=[])
             )],
@@ -511,17 +514,58 @@ class AgentTests(unittest.TestCase):
             and item["price"] <= 300
             and c.view_cart(self.token)["total"] + item["price"] > 300
         )
+        menu_call = pytypes.SimpleNamespace(
+            name="get_menu", args={"restaurant_id": another["restaurant_id"]}
+        )
         call = pytypes.SimpleNamespace(
             name="add_to_cart", args={"dish_id": another["id"], "quantity": 1}
         )
         with patch.object(c, "add_to_cart", wraps=c.add_to_cart) as add_spy:
             result = self._run_mocked_agent(
-                f"Add {another['name']}.", [call], "Added."
+                f"Add {another['name']}.", [menu_call, call], "Added."
             )
             add_spy.assert_not_called()
         self.assertEqual(len(c.view_cart(self.token)["items"]), 1)
         self.assertEqual(FakePart.responses[-1]["name"], "add_to_cart")
         self.assertIn("above your saved budget", str(FakePart.responses[-1]["response"]))
+
+    def test_add_requires_dish_from_most_recent_menu_result(self):
+        first_dish = next(
+            item for item in c.DISHES.values()
+            if c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+            and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
+            and c.allowed(item, c.profile_for(self.token))
+            and item["price"] <= 1000
+        )
+        other_restaurant = next(
+            restaurant for restaurant in c.RESTAURANTS.values()
+            if restaurant["city"] == "Mumbai"
+            and restaurant["is_open"]
+            and restaurant["id"] != first_dish["restaurant_id"]
+            and any(
+                dish["restaurant_id"] == restaurant["id"]
+                and dish["veg_type"] == "veg"
+                and dish["price"] <= 1000
+                and c.allowed(dish, c.profile_for(self.token))
+                for dish in c.DISHES.values()
+            )
+        )
+        calls = [
+            pytypes.SimpleNamespace(
+                name="get_menu", args={"restaurant_id": first_dish["restaurant_id"]}
+            ),
+            pytypes.SimpleNamespace(
+                name="get_menu", args={"restaurant_id": other_restaurant["id"]}
+            ),
+            pytypes.SimpleNamespace(
+                name="add_to_cart", args={"dish_id": first_dish["id"], "quantity": 1}
+            ),
+        ]
+        result = self._run_mocked_agent(
+            f"Add {first_dish['name']}.", calls, "I couldn't add that item."
+        )
+        self.assertTrue(c.view_cart(self.token)["empty"])
+        self.assertIn("latest get_menu result", str(FakePart.responses[-1]["response"]))
 
     def test_yes_confirms_only_the_exactly_proposed_single_item_replacement(self):
         profile = c.profile_for(self.token)
