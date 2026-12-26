@@ -542,28 +542,22 @@ class AgentTests(unittest.TestCase):
         self.assertIsNotNone(pair, "Fixture needs a same-restaurant lower-spice replacement")
         old, new = pair
         c.add_to_cart(self.token, old["id"], 1)
-        history = [
-            {"role": "user", "content": "Replace my current dish with a less spicy vegetarian alternative under ₹300. Check the menu first."},
-            {"role": "assistant", "content": f"Would you like to replace your current dish with {new['name']}, or would you prefer something else?"},
-        ]
-        menu_call = pytypes.SimpleNamespace(
-            name="get_menu", args={"restaurant_id": new["restaurant_id"]}
-        )
-        replace_call = pytypes.SimpleNamespace(
-            name="replace_cart_item",
-            args={"old_dish_id": old["id"], "new_dish_id": new["id"]},
-        )
-        self.assertTrue(
-            _specific_replacement_confirmation("Yes.", history, c.view_cart(self.token), replace_call.args)
-        )
-        result = self._run_mocked_agent(
-            "Yes.", [menu_call, replace_call], "Replacement completed.", history=history
+        c.stage_pending_action(self.token, {
+            "type": "replace_cart_item",
+            "old_dish_id": old["id"],
+            "new_dish_id": new["id"],
+            "restaurant_id": new["restaurant_id"],
+            "constraints": {"max_price": 300, "less_spicy": True},
+        })
+        result = chat(
+            Chat(message="Yes."),
+            authorization=f"Bearer {self.token}",
+            idempotency_key=None,
         )
         cart = c.view_cart(self.token)
-        self.assertEqual(result["tool_trace"], ["get_menu", "replace_cart_item"], result["reply"])
-        self.assertEqual(FakePart.responses[-1]["name"], "replace_cart_item")
-        self.assertNotIn("error", FakePart.responses[-1]["response"])
+        self.assertEqual(result["tool_trace"], ["replace_cart_item"], result["reply"])
         self.assertEqual([(x["dish_id"], x["quantity"]) for x in cart["items"]], [(new["id"], 1)])
+        self.assertIsNone(c.get_pending_action(self.token))
 
 
 if __name__ == "__main__":
