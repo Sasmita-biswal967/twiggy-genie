@@ -278,9 +278,9 @@ def chat(
         ) -> dict[str, Any]:
             """Search restaurants in the authenticated user's profile city with cuisine, vegetarian, price, rating, ETA and minimum spice-level filters."""
             trace.append("search_restaurants")
-            effective_eta = min(x for x in (max_eta, requested_max_eta) if x is not None) if any(
-                x is not None for x in (max_eta, requested_max_eta)
-            ) else None
+            # Only an explicit user-stated ETA is a hard filter. Do not let
+            # Gemini invent a delivery ceiling based on an existing cart item.
+            effective_eta = requested_max_eta
             effective_price = min(x for x in (max_price, requested_max_price, profile["budget"]) if x is not None) if any(
                 x is not None for x in (max_price, requested_max_price)
             ) else profile["budget"]
@@ -295,9 +295,9 @@ def chat(
             """Get a diet- and allergen-filtered menu. Preserve the user's requested maximum delivery ETA when selecting dishes."""
             trace.append("get_menu")
             menu = c.get_menu(token, restaurant_id=restaurant_id)
-            effective_eta = min(x for x in (max_eta, requested_max_eta) if x is not None) if any(
-                x is not None for x in (max_eta, requested_max_eta)
-            ) else None
+            # Only an explicit user-stated ETA is a hard filter. Do not let
+            # Gemini invent a delivery ceiling based on an existing cart item.
+            effective_eta = requested_max_eta
             effective_price = min(profile["budget"], requested_max_price) if requested_max_price is not None else profile["budget"]
             menu["dishes"] = [dish for dish in menu["dishes"] if dish["price"] <= effective_price]
             if effective_eta is not None:
