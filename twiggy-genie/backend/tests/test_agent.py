@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from app import commerce as c
-from app.agent import Chat, _requested_max_eta, _requested_max_price, _requested_less_spicy, _specific_replacement_confirmation, chat
+from app.agent import Chat, _CHAT_STREAM_CALLBACK, _generate_response, _requested_max_eta, _requested_max_price, _requested_less_spicy, _specific_replacement_confirmation, chat
 
 
 class FakePart:
@@ -98,6 +98,56 @@ class AgentTests(unittest.TestCase):
                 authorization=f"Bearer {self.token}",
                 idempotency_key=None,
             )
+
+
+    def test_gemini_stream_emits_real_text_deltas_and_reassembles_response(self):
+        class Candidate:
+            def __init__(self, content, finish_reason=None):
+                self.content = content
+                self.finish_reason = finish_reason
+
+        class Response:
+            def __init__(self, candidates):
+                self.candidates = candidates
+
+        chunks = [
+            pytypes.SimpleNamespace(candidates=[Candidate(
+                FakeContent("model", [pytypes.SimpleNamespace(text="Hello", function_call=None)])
+            )]),
+            pytypes.SimpleNamespace(candidates=[Candidate(
+                FakeContent("model", [pytypes.SimpleNamespace(text=" there", function_call=None)]),
+                finish_reason="STOP",
+            )]),
+        ]
+
+        class FakeModels:
+            def generate_content_stream(self, **kwargs):
+                return iter(chunks)
+
+            def generate_content(self, **kwargs):
+                raise AssertionError("SSE requests must use Gemini's streaming API")
+
+        client = pytypes.SimpleNamespace(models=FakeModels())
+        stream_types = pytypes.SimpleNamespace(
+            Content=FakeContent,
+            Candidate=Candidate,
+            GenerateContentResponse=Response,
+        )
+        emitted = []
+        context_token = _CHAT_STREAM_CALLBACK.set(emitted.append)
+        try:
+            response = _generate_response(
+                client, "gemini-test", ["prompt"], object(), stream_types
+            )
+        finally:
+            _CHAT_STREAM_CALLBACK.reset(context_token)
+
+        self.assertEqual([event["text"] for event in emitted], ["Hello", " there"])
+        self.assertEqual(
+            "".join(part.text for part in response.candidates[0].content.parts),
+            "Hello there",
+        )
+        self.assertEqual(response.function_calls if hasattr(response, "function_calls") else [], [])
 
     def test_requested_delivery_eta_is_extracted_from_current_message(self):
         body = Chat(message="Order vegetarian food that arrives in 30 minutes.")
