@@ -162,13 +162,32 @@ def _cart_edit_clarification(
         return "Which cart item do you mean? Your cart has more than one item, so I won't change anything until you specify the dish."
 
     if tool_name == "replace_cart_item":
-        if not named_items and not (
+        previous_user_text = " ".join(
+            str(item.get("content") or item.get("text") or "")
+            for item in history if item.get("role") == "user"
+        ).casefold()
+        explicit_current_target = (
+            len(items) == 1
+            and re.search(r"replace my current (?:dish|item)|replace the current (?:dish|item)", previous_user_text)
+        )
+        # A one-item cart plus an explicit earlier "replace my current dish"
+        # makes a short dish-name reply a valid answer to the replacement question.
+        if not named_items and not explicit_current_target and not (
             len(items) == 1 and pronoun
             and re.search(r"\b(?:swap|replace)\b", text)
         ):
             return "Which cart item should I replace, and what dish would you like instead?"
-        if not re.search(r"\b(?:with|for|to)\b", text):
+        if not re.search(r"\b(?:with|for|to)\b", text) and not explicit_current_target:
             return "What would you like to replace that dish with?"
+        if _is_affirmative(message):
+            proposed = c.DISHES.get(str(args.get("new_dish_id", "")))
+            old_is_current = any(str(item.get("dish_id")) == str(args.get("old_dish_id")) for item in items)
+            if (
+                proposed and old_is_current
+                and "replace your current dish with" in previous_assistant
+                and proposed["name"].casefold() in previous_assistant
+            ):
+                return None
     elif tool_name == "update_cart_item":
         quantity = args.get("quantity")
         if re.fullmatch(r"(?:please\s+)?(?:change|modify|update)\s+(?:that|it|this|the item|the dish)[.!? ]*", text):
