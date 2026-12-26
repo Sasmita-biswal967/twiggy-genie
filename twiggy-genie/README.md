@@ -203,7 +203,7 @@ TOKEN=$(curl -sS -X POST "$API/api/eval/token" \
 
 ## REST API contract
 
-All user-scoped endpoints require `Authorization: Bearer <TOKEN>`, except public health, registration/login, OAuth entry/callback, evaluation-token creation and capabilities.
+All profile, restaurant, cart, order and chat endpoints require `Authorization: Bearer <TOKEN>`. Public routes include health/capabilities, registration and login, OAuth entry/callback, evaluation-token creation, and email verification/password-reset action endpoints (which use their own single-use action tokens).
 
 | Method | Path | Purpose |
 |---|---|---|
