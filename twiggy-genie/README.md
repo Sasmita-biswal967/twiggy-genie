@@ -412,7 +412,7 @@ Gemini is an external model provider when `GEMINI_API_KEY` is configured. Do not
 - The checked-in `backend/eval-results.json` is a baseline snapshot. Prefer the full artifact attached to the latest CI run for current per-intent results.
 - A passing CI run does not replace live deployment, MCP Inspector, two-user isolation and adversarial acceptance tests.
 
-## Walkthrough preparation
+## Walkthrough
 
 **Why does the confirmation ID live in code?** Because confirmation is a security boundary, not a conversational promise. The backend creates a random ID and stores its owner, expiry, used state and cart snapshot. The model or an external MCP client cannot bypass that state by saying “yes” or inventing an ID.
 
@@ -420,6 +420,3 @@ Gemini is an external model provider when `GEMINI_API_KEY` is configured. Do not
 
 **Describe an evaluation failure and the change.** In multi-turn cart-edit regression testing, “remove that” was unsafe with multiple cart items. The agent could not safely infer the target. We added a server-side ambiguity preflight that refuses the mutation and asks the user to name the exact item. A noun-only clarification such as “paneer” also does not satisfy a question that requires both item and action. This is covered by regression tests and the ambiguity-guard change.
 
-## License and dataset
-
-Use the challenge-provided dataset only under the terms supplied with the challenge package. Add a repository license only if you have the rights to license all included code and data.
