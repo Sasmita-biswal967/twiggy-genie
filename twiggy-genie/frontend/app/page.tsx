@@ -489,7 +489,7 @@ export default function Home() {
       const messageText = error instanceof Error ? error.message : 'Genie could not complete that request. Please try again.';
       setMessages(current => current.map((item, index) =>
         index === current.length - 1 && item.role === 'assistant'
-          ? { ...item, text: item.text ? item.text + '\\n\\n' + messageText : messageText }
+          ? { ...item, text: item.text ? item.text + '\n\n' + messageText : messageText }
           : item
       ));
     } finally { setBusy(false); }
