@@ -801,6 +801,8 @@ async def chat_stream(
                 except asyncio.TimeoutError:
                     continue
             result = await worker
+            # Drain callbacks scheduled by the worker just before it completed.
+            await asyncio.sleep(0)
             while not queue.empty():
                 event = queue.get_nowait()
                 yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
