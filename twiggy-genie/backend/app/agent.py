@@ -85,24 +85,22 @@ def _ambiguous_affirmation(
         for item in reversed(history) if item.get("role") == "assistant"
     ), "")
     low = previous.casefold()
-    if not previous or "?" not in low or not any(
-        phrase in low for phrase in ("would you like", "would you prefer", "which ", "do you want")
-    ):
-        return None
-
     if tool_name == "replace_cart_item":
         old_id = str(args.get("old_dish_id", ""))
         new_id = str(args.get("new_dish_id", ""))
         proposed = c.DISHES.get(new_id)
         old_is_current = any(str(item.get("dish_id")) == old_id for item in cart.get("items", []))
-        # Accept yes only when the immediately preceding assistant turn explicitly
-        # offered this exact replacement, not merely a choice between broad options.
+        # An exact replacement proposal is a single, concrete pending action.
         if (
             proposed and old_is_current
-            and "replace your current dish with" in low
-            and proposed["name"].casefold() in low
+            and "replace" in low and proposed["name"].casefold() in low
         ):
             return None
+
+    if not previous or "?" not in low or not any(
+        phrase in low for phrase in ("would you like", "would you prefer", "which ", "do you want")
+    ):
+        return None
 
     if tool_name == "add_to_cart":
         dish = c.DISHES.get(str(args.get("dish_id", "")))
