@@ -58,6 +58,14 @@ def _requested_max_price(body: Chat, profile_budget: int) -> int:
     return min(ceilings[-1], int(profile_budget)) if ceilings else int(profile_budget)
 
 
+def _requested_less_spicy(body: Chat) -> bool:
+    messages = [
+        str(item.get("content") or item.get("text") or "")
+        for item in body.history[-12:] if item.get("role") == "user"
+    ] + [body.message]
+    return any(re.search(r"\\b(?:less spicy|milder|not too spicy)\\b", text, re.I) for text in messages)
+
+
 def _is_affirmative(message: str) -> bool:
     return bool(re.fullmatch(
         r"\s*(?:yes|yeah|yep|sure|okay|ok|go ahead|do it|please do|confirm)\s*[.!]*\s*",
@@ -330,7 +338,7 @@ def chat(
                 x is not None for x in (max_eta, requested_max_eta)
             ) else None
             effective_spice = max_spice_level
-            if effective_spice is None and re.search(r"\bless spicy|less spicy|milder|not too spicy\b", body.message, re.I):
+            if effective_spice is None and _requested_less_spicy(body):
                 target_ids = {str(item.get("dish_id")) for item in c.view_cart(token).get("items", [])}
                 target_spices = [c.DISHES[x].get("spice_level", 1) for x in target_ids if x in c.DISHES]
                 if target_spices:
@@ -351,8 +359,16 @@ def chat(
         def add_to_cart(dish_id: str, quantity: int = 1) -> dict[str, Any]:
             """Add a dish only when the user clearly asks to order it. Enforces the user's delivery-time limit as well as diet and allergens."""
             trace.append("add_to_cart")
+            dish = c.DISHES.get(dish_id)
+            if dish is None:
+                raise c.CommerceError("Dish not found")
+            current_cart = c.view_cart(token)
+            projected_total = current_cart["total"] + dish["price"] * quantity
+            if projected_total > profile["budget"]:
+                raise c.CommerceError(
+                    f"Adding this item would make the cart total INR {projected_total}, above your saved budget of INR {profile['budget']}. Choose a cheaper item or explicitly update your budget first."
+                )
             if requested_max_eta is not None:
-                dish = c.DISHES.get(dish_id)
                 if dish is None:
                     raise c.CommerceError("Dish not found")
                 restaurant = c.RESTAURANTS[dish["restaurant_id"]]
