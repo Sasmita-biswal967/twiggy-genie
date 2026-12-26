@@ -111,17 +111,6 @@ def _ambiguous_affirmation(
         for item in reversed(history) if item.get("role") == "assistant"
     ), "")
     low = previous.casefold()
-    if tool_name == "replace_cart_item":
-        old_id = str(args.get("old_dish_id", ""))
-        new_id = str(args.get("new_dish_id", ""))
-        proposed = c.DISHES.get(new_id)
-        old_is_current = any(str(item.get("dish_id")) == old_id for item in cart.get("items", []))
-        # An exact replacement proposal is a single, concrete pending action.
-        if (
-            proposed and old_is_current
-            and "replace" in low and proposed["name"].casefold() in low
-        ):
-            return None
 
     if not previous or "?" not in low or not any(
         phrase in low for phrase in ("would you like", "would you prefer", "which ", "do you want")
@@ -627,17 +616,14 @@ def chat(
                 if call.name not in ("add_to_cart", "update_cart_item", "replace_cart_item"):
                     continue
                 args_for_check = dict(call.args or {})
-                exact_replacement_confirmation = (
-                    call.name == "replace_cart_item"
-                    and _specific_replacement_confirmation(
-                        body.message, body.history, current_cart, args_for_check
-                    )
-                )
-                clarification = None if exact_replacement_confirmation else _ambiguous_affirmation(
+                # Bare replacement confirmations are handled only by the
+                # persisted pending-action branch above. Chat history alone
+                # must never authorize a replacement, even if it has expired.
+                clarification = _ambiguous_affirmation(
                     body.message, body.history, current_cart, call.name, args_for_check
                 )
                 if (
-                    not clarification and not exact_replacement_confirmation
+                    not clarification
                     and call.name in ("update_cart_item", "replace_cart_item")
                 ):
                     clarification = _cart_edit_clarification(
