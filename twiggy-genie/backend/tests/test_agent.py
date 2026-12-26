@@ -560,6 +560,39 @@ class AgentTests(unittest.TestCase):
         self.assertIsNone(c.get_pending_action(self.token))
 
 
+    def test_history_only_yes_cannot_confirm_replacement_without_pending_state(self):
+        old = next(
+            item for item in c.DISHES.values()
+            if c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
+            and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
+            and c.allowed(item, c.profile_for(self.token))
+        )
+        new = next(
+            item for item in c.DISHES.values()
+            if item["restaurant_id"] == old["restaurant_id"]
+            and item["id"] != old["id"]
+            and c.allowed(item, c.profile_for(self.token))
+        )
+        c.add_to_cart(self.token, old["id"])
+        before = dict(c.CARTS[self.token])
+        history = [
+            {"role": "assistant", "content": f"Would you like to replace your current dish with {new['name']}?"},
+        ]
+        menu_call = pytypes.SimpleNamespace(
+            name="get_menu", args={"restaurant_id": new["restaurant_id"]}
+        )
+        replace_call = pytypes.SimpleNamespace(
+            name="replace_cart_item",
+            args={"old_dish_id": old["id"], "new_dish_id": new["id"]},
+        )
+        result = self._run_mocked_agent(
+            "Yes.", [menu_call, replace_call], "Replacement completed.", history=history
+        )
+        self.assertEqual(c.CARTS[self.token], before)
+        self.assertEqual(result["tool_trace"], [])
+        self.assertIn("Which one do you want", result["reply"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
