@@ -73,6 +73,32 @@ def _is_affirmative(message: str) -> bool:
     ))
 
 
+def _specific_replacement_confirmation(
+    message: str, history: list[dict[str, str]], cart: dict[str, Any],
+    args: dict[str, Any],
+) -> bool:
+    """True only for yes to one exact replacement the assistant just proposed."""
+    if not _is_affirmative(message):
+        return False
+    previous = next((
+        str(item.get("content") or item.get("text") or "")
+        for item in reversed(history) if item.get("role") == "assistant"
+    ), "").casefold()
+    prior_user_intent = " ".join(
+        str(item.get("content") or item.get("text") or "")
+        for item in history if item.get("role") == "user"
+    ).casefold()
+    proposed = c.DISHES.get(str(args.get("new_dish_id", "")))
+    old_id = str(args.get("old_dish_id", ""))
+    old_is_current = any(
+        str(item.get("dish_id")) == old_id for item in cart.get("items", [])
+    )
+    return bool(
+        proposed and old_is_current and "replace" in prior_user_intent
+        and "replace" in previous and proposed["name"].casefold() in previous
+    )
+
+
 def _ambiguous_affirmation(
     message: str, history: list[dict[str, str]], cart: dict[str, Any],
     tool_name: str, args: dict[str, Any],
@@ -522,10 +548,19 @@ def chat(
             # call, so an ambiguous edit cannot partially mutate the cart.
             for call in calls:
                 args_for_check = dict(call.args or {})
-                clarification = _ambiguous_affirmation(
+                exact_replacement_confirmation = (
+                    call.name == "replace_cart_item"
+                    and _specific_replacement_confirmation(
+                        body.message, body.history, current_cart, args_for_check
+                    )
+                )
+                clarification = None if exact_replacement_confirmation else _ambiguous_affirmation(
                     body.message, body.history, current_cart, call.name, args_for_check
                 )
-                if not clarification and call.name in ("update_cart_item", "replace_cart_item"):
+                if (
+                    not clarification and not exact_replacement_confirmation
+                    and call.name in ("update_cart_item", "replace_cart_item")
+                ):
                     clarification = _cart_edit_clarification(
                         body.message, body.history, current_cart, call.name,
                         args_for_check,
