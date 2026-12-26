@@ -21,6 +21,7 @@ CARTS: dict[str, dict[str, int]] = {}
 ORDERS: dict[str, dict] = {}
 CONFIRMATIONS: dict[str, dict] = {}
 CHAT_REQUESTS: dict[str, dict] = {}
+PENDING_ACTIONS: dict[str, dict] = {}
 _DB_READY = False
 
 
@@ -85,6 +86,7 @@ def _refresh_state() -> None:
     CARTS.clear()
     ORDERS.clear()
     CONFIRMATIONS.clear()
+    PENDING_ACTIONS.clear()
     for kind, key, raw in rows:
         value = json.loads(raw)
         if kind == "profile":
@@ -96,6 +98,8 @@ def _refresh_state() -> None:
         elif kind == "confirmation":
             value["expires"] = datetime.fromisoformat(value["expires"])
             CONFIRMATIONS[key] = value
+        elif kind == "pending_action":
+            PENDING_ACTIONS[key] = value
 
 
 def _save_record(kind: str, key: str, value: dict) -> None:
@@ -164,6 +168,89 @@ def complete_chat_request(token: str, idempotency_key: str, request_hash: str,
                WHERE kind='chat_request' AND record_key=%s""",
             (json.dumps(record), record_key),
         )
+
+
+
+def stage_pending_action(token: str, action: dict) -> dict:
+    """Persist one exact, user-scoped cart action awaiting explicit confirmation."""
+    profile_for(token)
+    required = ("type", "old_dish_id", "new_dish_id", "restaurant_id")
+    if any(not action.get(key) for key in required):
+        raise CommerceError("Pending cart action is missing required identifiers")
+    now = datetime.now(timezone.utc)
+    record = {
+        "type": "replace_cart_item",
+        "old_dish_id": str(action["old_dish_id"]),
+        "new_dish_id": str(action["new_dish_id"]),
+        "restaurant_id": str(action["restaurant_id"]),
+        "cart_snapshot": dict(CARTS.get(token, {})),
+        "constraints": dict(action.get("constraints") or {}),
+        "status": "awaiting_confirmation",
+        "created_at": now.isoformat(),
+        "expires_at": (now + timedelta(minutes=5)).isoformat(),
+    }
+    PENDING_ACTIONS[token] = record
+    _save_record("pending_action", token, record)
+    return dict(record)
+
+
+def get_pending_action(token: str) -> dict | None:
+    """Return only this user's unexpired pending cart action."""
+    profile_for(token)
+    record = PENDING_ACTIONS.get(token)
+    if not record:
+        return None
+    expires = datetime.fromisoformat(record["expires_at"])
+    if expires <= datetime.now(timezone.utc) or record.get("status") != "awaiting_confirmation":
+        clear_pending_action(token)
+        return None
+    return dict(record)
+
+
+def clear_pending_action(token: str) -> None:
+    """Cancel a pending action without changing the cart."""
+    profile_for(token)
+    PENDING_ACTIONS.pop(token, None)
+    if not _db_url():
+        return
+    with _db_connect() as conn:
+        _ensure_db(conn)
+        conn.execute(
+            "DELETE FROM twiggy_state WHERE kind='pending_action' AND record_key=%s",
+            (token,),
+        )
+
+
+def claim_pending_action(token: str) -> dict | None:
+    """Atomically claim a pending action so one confirmation cannot execute twice."""
+    record = get_pending_action(token)
+    if not record:
+        return None
+    if not _db_url():
+        current = PENDING_ACTIONS.get(token)
+        if not current or current.get("status") != "awaiting_confirmation":
+            return None
+        current["status"] = "executing"
+        _save_record("pending_action", token, current)
+        return dict(current)
+    with _db_connect() as conn:
+        _ensure_db(conn)
+        row = conn.execute(
+            """UPDATE twiggy_state
+               SET payload = jsonb_set(payload, '{status}', '"executing"'::jsonb),
+                   updated_at = NOW()
+               WHERE kind='pending_action' AND record_key=%s
+                 AND payload->>'status'='awaiting_confirmation'
+                 AND (payload->>'expires_at')::timestamptz > NOW()
+               RETURNING payload::text""",
+            (token,),
+        ).fetchone()
+    if not row:
+        PENDING_ACTIONS.pop(token, None)
+        return None
+    claimed = json.loads(row[0])
+    PENDING_ACTIONS[token] = claimed
+    return claimed
 
 
 def profile_for(token: str) -> dict:

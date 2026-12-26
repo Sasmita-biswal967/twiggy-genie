@@ -539,3 +539,58 @@ class CommerceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+ 
+class PendingActionPersistenceTests(unittest.TestCase):
+    def setUp(self):
+        c.TOKENS.clear()
+        c.CARTS.clear()
+        c.PENDING_ACTIONS.clear()
+        self.token = c.create_profile({
+            "diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 1000
+        })
+        self.restaurant = next(
+            item for item in c.RESTAURANTS.values()
+            if item["city"] == "Bengaluru" and item["is_open"]
+        )
+        dishes = [
+            item for item in c.DISHES.values()
+            if item["restaurant_id"] == self.restaurant["id"]
+            and c.allowed(item, c.profile_for(self.token))
+        ][:2]
+        self.old, self.new = dishes
+
+    def test_pending_action_is_user_scoped_and_claimable_once(self):
+        c.add_to_cart(self.token, self.old["id"])
+        c.stage_pending_action(self.token, {
+            "type": "replace_cart_item", "old_dish_id": self.old["id"],
+            "new_dish_id": self.new["id"], "restaurant_id": self.restaurant["id"],
+            "constraints": {"max_price": 1000},
+        })
+        other = c.create_profile({"diet": "veg", "city": "Bengaluru"})
+        self.assertIsNone(c.get_pending_action(other))
+        self.assertEqual(c.claim_pending_action(self.token)["status"], "executing")
+        self.assertIsNone(c.claim_pending_action(self.token))
+
+    def test_expired_pending_action_is_removed(self):
+        from datetime import datetime, timedelta, timezone
+        c.stage_pending_action(self.token, {
+            "type": "replace_cart_item", "old_dish_id": self.old["id"],
+            "new_dish_id": self.new["id"], "restaurant_id": self.restaurant["id"],
+        })
+        c.PENDING_ACTIONS[self.token]["expires_at"] = (
+            datetime.now(timezone.utc) - timedelta(seconds=1)
+        ).isoformat()
+        self.assertIsNone(c.get_pending_action(self.token))
+        self.assertNotIn(self.token, c.PENDING_ACTIONS)
+
+    def test_cancelling_pending_action_does_not_change_cart(self):
+        c.add_to_cart(self.token, self.old["id"])
+        before = dict(c.CARTS[self.token])
+        c.stage_pending_action(self.token, {
+            "type": "replace_cart_item", "old_dish_id": self.old["id"],
+            "new_dish_id": self.new["id"], "restaurant_id": self.restaurant["id"],
+        })
+        c.clear_pending_action(self.token)
+        self.assertEqual(c.CARTS[self.token], before)
+        self.assertIsNone(c.get_pending_action(self.token))
