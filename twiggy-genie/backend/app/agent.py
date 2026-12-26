@@ -51,7 +51,7 @@ def _requested_max_price(body: Chat, profile_budget: int) -> int:
     ceilings: list[int] = []
     for message in user_messages:
         matches = re.findall(
-            r"(?:under|below|less than|at most|maximum|max(?:imum)?(?: price)?|budget(?: of)?)\\s*(?:₹|inr|rs\\.?\\s*)?([\\d,]+)",
+            r"(?:under|below|less than|at most|maximum|max(?:imum)?(?: price)?|budget(?: of)?)\s*(?:₹|inr|rs\.?\s*)?([\d,]+)",
             message.lower(),
         )
         ceilings.extend(int(value.replace(",", "")) for value in matches)
@@ -60,7 +60,7 @@ def _requested_max_price(body: Chat, profile_budget: int) -> int:
 
 def _is_affirmative(message: str) -> bool:
     return bool(re.fullmatch(
-        r"\\s*(?:yes|yeah|yep|sure|okay|ok|go ahead|do it|please do|confirm)\\s*[.!]*\\s*",
+        r"\s*(?:yes|yeah|yep|sure|okay|ok|go ahead|do it|please do|confirm)\s*[.!]*\s*",
         message, re.IGNORECASE,
     ))
 
@@ -199,7 +199,7 @@ def _fallback(token: str, message: str, profile: dict[str, Any]) -> dict[str, An
             lines.append("Because this total is above ₹2,000, I will ask for one additional approval.")
         lines.append("Reply yes to place this order, or no to keep your basket unchanged.")
         return {
-            "reply": "\\n".join(lines),
+            "reply": "\n".join(lines),
             "tool_trace": ["view_cart", "preview_order"],
             "requires_confirmation": True,
             "pending_confirmation": {
@@ -311,7 +311,7 @@ def chat(
                 x is not None for x in (max_eta, requested_max_eta)
             ) else None
             effective_spice = max_spice_level
-            if effective_spice is None and re.search(r"\\bless spicy|less spicy|milder|not too spicy\\b", body.message, re.I):
+            if effective_spice is None and re.search(r"\bless spicy|less spicy|milder|not too spicy\b", body.message, re.I):
                 target_ids = {str(item.get("dish_id")) for item in c.view_cart(token).get("items", [])}
                 target_spices = [c.DISHES[x].get("spice_level", 1) for x in target_ids if x in c.DISHES]
                 if target_spices:
@@ -362,7 +362,7 @@ def chat(
                 eta = c.restaurant_eta(restaurant, profile, replacement["prep_minutes"])
                 if eta > requested_max_eta:
                     raise c.CommerceError(f"Replacement ETA is {eta} minutes, above your explicit {requested_max_eta}-minute limit.")
-            if re.search(r"\\bless spicy|less spicy|milder|not too spicy\\b", body.message, re.I):
+            if re.search(r"\bless spicy|less spicy|milder|not too spicy\b", body.message, re.I):
                 old = c.DISHES.get(old_dish_id)
                 if old and replacement.get("spice_level", 1) >= old.get("spice_level", 1):
                     raise c.CommerceError("Replacement is not less spicy than the current dish. Choose a menu item with a lower spice level.")
