@@ -85,7 +85,9 @@ def _ambiguous_affirmation(
         for item in reversed(history) if item.get("role") == "assistant"
     ), "")
     low = previous.casefold()
-    if not previous or not (" or " in low and ("would you like" in low or "would you prefer" in low)):
+    if not previous or "?" not in low or not any(
+        phrase in low for phrase in ("would you like", "would you prefer", "which ", "do you want")
+    ):
         return None
 
     if tool_name == "replace_cart_item":
