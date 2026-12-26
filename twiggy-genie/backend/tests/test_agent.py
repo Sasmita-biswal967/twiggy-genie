@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from app import commerce as c
-from app.agent import Chat, _requested_max_eta, _requested_max_price, _requested_less_spicy, chat
+from app.agent import Chat, _requested_max_eta, _requested_max_price, _requested_less_spicy, _specific_replacement_confirmation, chat
 
 
 class FakePart:
@@ -553,11 +553,14 @@ class AgentTests(unittest.TestCase):
             name="replace_cart_item",
             args={"old_dish_id": old["id"], "new_dish_id": new["id"]},
         )
+        self.assertTrue(
+            _specific_replacement_confirmation("Yes.", history, c.view_cart(self.token), replace_call.args)
+        )
         result = self._run_mocked_agent(
             "Yes.", [menu_call, replace_call], "Replacement completed.", history=history
         )
         cart = c.view_cart(self.token)
-        self.assertEqual(result["tool_trace"], ["get_menu", "replace_cart_item"])
+        self.assertEqual(result["tool_trace"], ["get_menu", "replace_cart_item"], result["reply"])
         self.assertEqual(FakePart.responses[-1]["name"], "replace_cart_item")
         self.assertNotIn("error", FakePart.responses[-1]["response"])
         self.assertEqual([(x["dish_id"], x["quantity"]) for x in cart["items"]], [(new["id"], 1)])
