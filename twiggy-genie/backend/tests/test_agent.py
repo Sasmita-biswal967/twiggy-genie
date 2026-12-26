@@ -504,6 +504,7 @@ class AgentTests(unittest.TestCase):
             and c.RESTAURANTS[item["restaurant_id"]]["city"] == "Mumbai"
             and c.RESTAURANTS[item["restaurant_id"]]["is_open"]
             and c.allowed(item, profile)
+            and item["price"] <= 300
             and c.view_cart(self.token)["total"] + item["price"] > 300
         )
         call = pytypes.SimpleNamespace(
