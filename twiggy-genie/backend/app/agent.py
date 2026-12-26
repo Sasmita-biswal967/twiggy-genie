@@ -64,6 +64,18 @@ def _is_affirmative(message: str) -> bool:
     return bool(re.fullmatch(r"\s*(?:yes|yeah|yep|sure|okay|ok|confirm|go ahead|do it|please do)[.! ]*\s*", message, re.I))
 
 
+def _is_explicit_single_action_confirmation(message: str, history: list[dict[str, str]], cart: dict[str, Any], tool_name: str) -> bool:
+    if not _is_affirmative(message):
+        return False
+    previous = next((str(x.get("content") or x.get("text") or "")
+                     for x in reversed(history) if x.get("role") == "assistant"), "").lower()
+    if tool_name == "replace_cart_item":
+        return len(cart.get("items", [])) == 1 and "would you like to replace" in previous and " with " in previous
+    if tool_name == "add_to_cart":
+        return bool(re.search(r"would you like me to add .+\\?", previous)) and " or " not in previous
+    return False
+
+
 def _mutation_confirmation_clarification(
     message: str, history: list[dict[str, str]], cart: dict[str, Any], tool_name: str
 ) -> str | None:
@@ -445,7 +457,11 @@ def chat(
                 clarification = _mutation_confirmation_clarification(
                     body.message, body.history, current_cart, call.name
                 ) if call.name in ("add_to_cart", "update_cart_item", "replace_cart_item") else None
-                if clarification is None and call.name in ("update_cart_item", "replace_cart_item"):
+                if (clarification is None
+                        and call.name in ("update_cart_item", "replace_cart_item")
+                        and not _is_explicit_single_action_confirmation(
+                            body.message, body.history, current_cart, call.name
+                        )):
                     clarification = _cart_edit_clarification(
                         body.message, body.history, current_cart, call.name,
                         dict(call.args or {}),
