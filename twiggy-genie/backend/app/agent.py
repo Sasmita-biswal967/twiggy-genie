@@ -21,6 +21,8 @@ router = APIRouter()
 _CHAT_STREAM_CALLBACK: contextvars.ContextVar[Callable[[dict[str, Any]], None] | None] = (
     contextvars.ContextVar("twiggy_chat_stream_callback", default=None)
 )
+# Keep disconnected requests alive until their idempotent server-side work finishes.
+_CHAT_STREAM_WORKERS: set[asyncio.Task[Any]] = set()
 
 
 def _generate_response(client: Any, model: str, contents: list[Any], config: Any, types: Any):
@@ -789,6 +791,8 @@ async def chat_stream(
         worker = asyncio.create_task(
             asyncio.to_thread(context.run, chat, body, authorization, idempotency_key)
         )
+        _CHAT_STREAM_WORKERS.add(worker)
+        worker.add_done_callback(_CHAT_STREAM_WORKERS.discard)
         yield "data: " + json.dumps({"type": "start"}) + "\n\n"
         try:
             while not worker.done():
